@@ -233,12 +233,11 @@ class PresetConfiguration(unittest.TestCase):
         self.assertEqual([(a["name"], a["runner"], a["runner_private"]) for a in self.config["architectures"]],
                          list(zip(names, runners, private)))
 
-    def test_the_operator_paths_are_the_operator_scripts_of_a_project(self):
-        """ADR-011, CR-18 OP-2: scripts under `scripts/operator/`. The profile and roles are this repository's own and are not a project's."""
-        paths = self.config["workflow"]["operator_paths"]
-        self.assertEqual(paths, ["scripts/operator/"])
-        for path in paths:
-            self.assertIn(path, read("config/project.yaml"))
+    def test_a_generated_project_has_no_operator_paths(self):
+        """ADR-003 PC-8: the list starts empty in a newly generated repository; the deny entries for the operator scripts stay (ADR-001
+        section 5)."""
+        self.assertEqual(self.config["workflow"]["operator_paths"], [])
+        self.assertIn("Bash(scripts/operator/*)", rules(DENY))
 
     def test_the_configuration_names_the_two_seeded_files_it_supplies(self):
         self.assertEqual(self.config["preset"], {"platform_doc": PLATFORM, "deny_platform": DENY})

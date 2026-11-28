@@ -39,10 +39,10 @@ source = "catango/ai-software-template"
 
 [workflow]
 design_repos = ["catango/ai-lab-platform"]
-# The operator scripts of a project (ADR-011, CR-18 OP-2). The operator profile and its roles (ansible/operator.yml, ansible/roles/operator_*/)
-# belong to the platform repository itself, and a project has none. `operator_commands` stays empty: a project's operator scripts start no
-# subprocess unless the project lists a program there.
-operator_paths = ["scripts/operator/"]
+# A generated project has no operator paths (ADR-003 PC-8: the list starts empty and PC-8 and `operator-contract` are inactive). A project
+# that has operator scripts adds its own paths and, if its scripts start programs, `operator_commands` (ADR-011, CR-18 OP-2: scripts live
+# under `scripts/operator/`). The deny entries for `scripts/operator/*` stay in deny.platform.txt: ADR-001 section 5 lists them.
+operator_paths = []
 
 [[architectures]]
 name = "amd64"
