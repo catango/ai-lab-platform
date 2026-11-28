@@ -22,8 +22,9 @@ Where this project runs and what the platform adds to the rules of `CLAUDE.md`, 
   terminal, never in a Claude session; project credentials are mode 0600, and `docs/PROJECT.md` lists their names and paths.
 - Never read, print, copy, or ask for a credential. Production and infrastructure-changing credentials, T2, and T3 are never on the
   AI lab. A task that needs one is an operator script task: stop and say so.
-- `.claude/deny.platform.txt` lists the deny entries for this project's own credential paths. Lab setup merges it into the deny
-  rules of the AI lab. List a new credential path there in the same PR that adds it to `docs/PROJECT.md`.
+- `.claude/deny.platform.txt` lists the platform's deny entries (the tools of the platform's guardrails and the operator scripts) and
+  this project's own credential paths. Lab setup merges it into the deny rules of the AI lab. List a new credential path there in the
+  same PR that adds it to `docs/PROJECT.md`; never remove a platform entry.
 
 ## Hosts you never reach
 

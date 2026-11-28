@@ -1,12 +1,23 @@
-# Source of the seeded `.claude/deny.platform.txt` of this platform's preset (ADR-008 decision 14; CR-57 plan PR 10).
-# Platform-specific deny rules only: the platform runs a project's operator scripts on the operator machine, and Claude Code never runs
-# them (docs/PLATFORM.md). The generic rules (merge, review, tags, pushes to main, onward SSH, credential paths, infrastructure tools)
-# are the template's owned core list `.claude/required-deny.txt` (design I-6, template CR T), not this file.
+# Source of the seeded `.claude/deny.platform.txt` of this platform's preset (ADR-008 decision 14; CR-39 design section 5).
+# Platform-specific deny rules only, and no rule beyond ADR-001 section 5: the infrastructure tools it names (the template's core list
+# `.claude/required-deny.txt` names none, so they are carried here), and the operator scripts, which run on the operator machine and
+# never from Claude Code (docs/PLATFORM.md). The generic rules (merge, review, tags, pushes to main, onward SSH, credential paths) are
+# the template's core list. `scripts/preset-deny-check` verifies that the core list plus this file covers ADR-001 section 5 and that
+# this file adds nothing beyond it.
 # A project adds the deny entries for its own credential paths here (PA-43, I-7). Lab setup merges them after the core list.
 # Rule: every entry below is already in this repository's three deny files, so the preset adds no rule here and weakens none (PA-A10).
+# Infrastructure tools (ADR-001 section 5; the platform provisions no infrastructure and Claude Code never changes any)
+Bash(terraform apply*)
+Bash(terraform destroy*)
+Bash(terraform import*)
+Bash(tofu apply*)
+Bash(tofu destroy*)
+Bash(oci *)
+# Operator scripts and the operator profile (ADR-011, CR-18): reviewed here, run only by the operator user
 Bash(scripts/operator/*)
 Bash(./scripts/operator/*)
 Bash(bash *scripts/operator/*)
 Bash(sh *scripts/operator/*)
 Bash(python *scripts/operator/*)
 Bash(python3 *scripts/operator/*)
+Bash(ansible-playbook *ansible/operator.yml*)
