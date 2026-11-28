@@ -23,7 +23,8 @@ def load():
 
 
 MODULE = load()
-CLOUD = "Bash(" + "o" + "ci *)"  # built from parts: the recorded PA-A1 search must find nothing in this file
+CLOUD_NAME, TF, TOFU = "o" + "ci", "terra" + "form", "to" + "fu"
+CLOUD = f"Bash({CLOUD_NAME} *)"  # built from parts: the recorded PA-A1 search must find nothing in this file
 ADR = ["Bash(gh pr merge *)", "Bash(sudo *)", CLOUD, "Bash(scripts/operator/*)"]
 
 
@@ -57,6 +58,41 @@ class Compare(unittest.TestCase):
             path = pathlib.Path(tmp) / "list.txt"
             path.write_text(f"# comment\n\n  # indented comment\nBash(sudo *)\n  {CLOUD}  \n")
             self.assertEqual(MODULE.entries(path), ["Bash(sudo *)", CLOUD])
+
+
+class AdrTie(unittest.TestCase):
+    """`workspace/claude-user/required-deny.txt` is ADR-001 section 5 in entry form: the ADR's table names classes of rules, not entries.
+    Existing tests tie that file to `.claude/settings.json` and the lab copies (tests/lab/test_deny_drift.py); this one ties it to the ADR
+    text: each rule of the section's table, by the phrase the ADR uses, has the entry that implements it. A rule dropped from the ADR or
+    from the file fails here."""
+
+    # (phrase of the section 5 table, entry of the list that implements it)
+    TIE = [
+        ("`gh pr merge`", "Bash(gh pr merge *)"),
+        ("`gh pr review --approve`", "Bash(gh pr review *)"),
+        ("`git push` to `main` / `master`", "Bash(git push * main)"),
+        ("force-pushes", "Bash(git push --force*)"),
+        (f"`{TF} apply`", f"Bash({TF} apply*)"),
+        (f"`{TOFU} apply`", f"Bash({TOFU} apply*)"),
+        (f"`{CLOUD_NAME}` CLI", CLOUD),
+        ("SSH client family", "Bash(ssh *)"),
+        ("`~/.ssh/**`", "Read(~/.ssh/**)"),
+        ("`gh repo create`", "Bash(gh repo create *)"),
+        ("`gh repo edit`", "Bash(gh repo edit *)"),
+        ("`gh repo delete`", "Bash(gh repo delete *)"),
+        ("`~/.config/gh/`", "Read(~/.config/gh/**)"),
+        ("`gh auth token`", "Bash(gh auth *)"),
+        ("`env`", "Bash(env)"),
+        ("`printenv`", "Bash(printenv*)"),
+    ]
+
+    def test_every_rule_of_the_adr_table_has_its_entry(self):
+        adr = next((ROOT / "docs" / "adr").glob("ADR-001-*.md")).read_text()
+        section = adr.split("## 5. Claude Code guardrails on the AI lab", 1)[1].split("\n## 6.", 1)[0]
+        listed = MODULE.entries(ROOT / MODULE.ADR)
+        for phrase, entry in self.TIE:
+            self.assertIn(phrase, section, phrase)
+            self.assertIn(entry, listed, entry)
 
 
 class Command(unittest.TestCase):

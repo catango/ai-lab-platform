@@ -9,6 +9,8 @@ blank lines and lines that start with # ignored:
   core      DIR/.claude/required-deny.txt            the template's generic core list (read, never copied into this repository)
   platform  .claude/deny.platform.txt                this repository's preset list, seeded into every generated project
   adr       workspace/claude-user/required-deny.txt  ADR-001 section 5 in entry form: the list that lab setup installs on every AI lab
+                                                     (the ADR's table names rule classes, not entries; tests/lab/test_deny_drift.py ties the file to
+                                                     settings.json and the lab copies, tests/ci/test_preset_deny_check.py::AdrTie to the ADR text)
 
 Findings (exit 1):
   missing   an entry of ADR-001 section 5 that neither the core nor the platform list carries (a rule would be dropped)
