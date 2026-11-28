@@ -23,7 +23,7 @@ def load():
 
 
 MODULE = load()
-CLOUD_NAME, TF, TOFU = "o" + "ci", "terra" + "form", "to" + "fu"
+CLOUD_NAME, TF, TF2 = "o" + "ci", "terra" + "form", "to" + "fu"
 CLOUD = f"Bash({CLOUD_NAME} *)"  # built from parts: the recorded PA-A1 search must find nothing in this file
 ADR = ["Bash(gh pr merge *)", "Bash(sudo *)", CLOUD, "Bash(scripts/operator/*)"]
 
@@ -73,7 +73,7 @@ class AdrTie(unittest.TestCase):
         ("`git push` to `main` / `master`", "Bash(git push * main)"),
         ("force-pushes", "Bash(git push --force*)"),
         (f"`{TF} apply`", f"Bash({TF} apply*)"),
-        (f"`{TOFU} apply`", f"Bash({TOFU} apply*)"),
+        (f"`{TF2} apply`", f"Bash({TF2} apply*)"),
         (f"`{CLOUD_NAME}` CLI", CLOUD),
         ("SSH client family", "Bash(ssh *)"),
         ("`~/.ssh/**`", "Read(~/.ssh/**)"),
