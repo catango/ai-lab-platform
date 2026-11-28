@@ -11,9 +11,10 @@
 # docs/operations/new-project.md (post-init actions). `approver_id` is the public numeric id of the approver's account, read from the public
 # user endpoint of GitHub; it is not a secret.
 #
-# The one per-project value is `project.name`: copy this file with docs/ and .claude/deny.platform.txt to a scratch directory, set the
-# name of the new repository (and, if wanted, the description), and pass the copy. `new-project` is a placeholder that the schema accepts.
-# tests/ci/test_preset.py checks this file against the schema fields that the template publishes.
+# The one per-project value is `project.name`: copy this file with docs/PLATFORM.md and .claude/deny.platform.txt to a scratch directory
+# (same relative layout; docs/operations/new-project.md, step 4), set the name of the new repository (and, if wanted, the description),
+# and pass the copy. `new-project` is a placeholder that the schema accepts.
+# tests/ci/test_preset.py checks this file against the records of this repository; scripts/preset-init-check against the template's schema.
 schema_version = 1
 
 post_init_actions = [

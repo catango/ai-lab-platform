@@ -102,13 +102,23 @@ class Pa9NoRemovedSubjects(unittest.TestCase):
             self.assertNotIn(project_value("github", "approver_login"), text, rel)
             self.assertNotIn(owner, text, rel)
 
-    def test_the_configuration_names_the_accounts_of_this_repository_only_where_the_schema_asks_for_them(self):
-        """The template's schema requires the owner, the approver, and the machine account. Each login appears on its own key line and in
-        the repository paths of `design_repos` and `template.source`; the machine account appears nowhere else."""
+    def test_each_login_of_the_configuration_appears_only_on_its_key_line_and_in_repository_paths(self):
+        """The template's schema requires the owner, the approver, and the machine account. The owner and approver login appear on their
+        key lines and as the owner part of the paths in `design_repos` and `template.source`; the machine account on its key line only."""
         text = read(CONFIG)
-        machine = project_value("github", "machine_login")
-        self.assertEqual(len(re.findall(re.escape(machine), text)), 1)
+        owner, approver, machine = (project_value("github", key) for key in ("owner", "approver_login", "machine_login"))
         self.assertRegex(text, rf'(?m)^machine_login = "{re.escape(machine)}"$')
+        self.assertEqual(len(re.findall(re.escape(machine), text)), 1)
+        rest = text
+        for key, login in (("owner", owner), ("approver_login", approver)):
+            rest, count = re.subn(rf'(?m)^{key} = "{re.escape(login)}"$', "", rest)
+            self.assertEqual(count, 1, key)
+        rest, count = re.subn(rf'(?m)^source = "{re.escape(owner)}/[A-Za-z0-9._-]+"$', "", rest)
+        self.assertEqual(count, 1)
+        rest, count = re.subn(rf'(?m)^design_repos = \["{re.escape(owner)}/[A-Za-z0-9._-]+"\]$', "", rest)
+        self.assertEqual(count, 1)
+        for login in {owner, approver, machine}:
+            self.assertNotIn(login, rest.replace(f'machine_login = "{machine}"', ""), login)
 
 
 class Budget(unittest.TestCase):

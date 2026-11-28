@@ -44,8 +44,14 @@ Result: `lab-check` prints no `FAIL`, and every `WARN` is read.
 
 ## 4. Clone and `initialize-project` (Claude Code)
 
+The configuration of the Skill is this platform's preset ([preset.toml](../../preset.toml) with the two files it seeds). The user prepares it first:
+copy `preset.toml`, `docs/PLATFORM.md`, and `.claude/deny.platform.txt` from a clone of this repository at a merged commit to a scratch
+directory with the same relative layout (the template refuses a seeded file outside the configuration's directory), set `project.name`
+in the copy to the new repository's name (the placeholder `new-project` is the only per-project value), and tell Claude Code the path of
+the copy.
+
 In Claude Desktop the user opens a new SSH session to the lab and asks Claude Code to clone the repository over HTTPS into `~/work` and
-run the `initialize-project` Skill of the template in that clone. The Skill configures
+run the `initialize-project` Skill of the template in that clone, with `--config` set to the copy of `preset.toml`. The Skill configures
 `config/project.yaml` (including the approver login), the labels, and the pull request templates, and **prints** the rulesets for the user
 to apply; it creates no repository, ruleset, collaborator, or setting. The change arrives as an init pull request by the machine account.
 Claude Code never merges it; the approver does.
