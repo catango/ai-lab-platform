@@ -4,11 +4,8 @@ I-12; CR-39 design sections 3, 5, 9, and 14: the configuration, the infrastructu
 
 Text checks over this repository only; the schema of the configuration and the comparison with the template's core list are
 `scripts/preset-init-check` and `scripts/preset-deny-check`, which CI runs against a pinned checkout of the template. The words the removal
-PRs search for are built from parts, so this file does not itself match the PA-A1 command.
-
-Two recorded criteria are narrowed here for one file, as the CR-39 design (sections 5 and 14) requires and the approver's follow-up must
-record: PA-A9 does not apply to the infrastructure-tool entries of `.claude/deny.platform.txt` (ADR-001 section 5 names them and the
-template's core list does not), and the PA-A1 search skips that file for the same reason. `docs/PLATFORM.md` stays free of those words.
+PRs search for are built from parts, so this file does not itself match the PA-A1 command. PA-A1 and PA-A9 run the commands as the
+approved acceptance file of CR-57 records them (amended by design PR 83: the deny source may name the infrastructure tools).
 """
 import importlib.machinery
 import importlib.util
@@ -38,7 +35,6 @@ def parts(*pieces):
 A, B, C, LABVM, OPVM, LABOP = (parts("o", "ci"), parts("terra", "form"), parts("to", "fu"), parts("lab", " vm"),
                                parts("operator", " vm"), parts("lab", " operator"))
 STALE_TERMS = re.compile(rf"\b({A}|{B}|{C}|open{C}|{LABVM}|{OPVM}|{LABOP})\b", re.I)
-SOURCE_TERMS = re.compile(rf"\b({LABVM}|{OPVM}|{LABOP})\b", re.I)  # the deny source names the tools of ADR-001 section 5, never these hosts
 FIXED_WINDOW = re.compile(r"\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|SHA256:[A-Za-z0-9+/]{20,}")
 
 
@@ -67,10 +63,10 @@ class Files(unittest.TestCase):
 class Pa9NoRemovedSubjects(unittest.TestCase):
     """PA-A9: none of the removed subjects (the cloud CLI, the infrastructure tools, the lab-hosted operator machine) is in the preset."""
 
-    def test_no_preset_file_names_a_removed_subject(self):
-        for rel in PRESET_FILES:
-            pattern = SOURCE_TERMS if rel == DENY else STALE_TERMS
-            hits = [m.group(0) for m in pattern.finditer(read(rel))]
+    def test_the_prose_and_the_configuration_name_no_removed_subject(self):
+        """The deny source is covered by the recorded commands below, which allow the six infrastructure-tool entries and nothing else."""
+        for rel in (PLATFORM, CONFIG):
+            hits = [m.group(0) for m in STALE_TERMS.finditer(read(rel))]
             self.assertEqual(hits, [], rel)
 
     def test_the_deny_source_names_the_infrastructure_tools_of_adr_001_section_5(self):
@@ -80,11 +76,21 @@ class Pa9NoRemovedSubjects(unittest.TestCase):
                      parts("to", "fu destroy"), parts("o", "ci *")):
             self.assertIn(f"Bash({tool}", text)
 
+    @staticmethod
+    def commands():
+        """The commands of the fenced block under "The PA-A9 commands", one per line once the `\\` continuations are joined."""
+        text = read("docs/cr/CR-57/acceptance-criteria.md")
+        block = text.split("## The PA-A9 commands", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+        return [line.strip() for line in block.replace("\\\n", " ").splitlines() if line.strip()]
+
     @unittest.skipUnless(shutil.which("rg"), "ripgrep is required")
-    def test_the_recorded_pa_a9_command_prints_nothing(self):
-        command = ["rg", "-n", "-i", "-w", "-e", A, "-e", B, "-e", LABOP, PLATFORM]
-        run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual((run.stdout, run.stderr, run.returncode), ("", "", 1))
+    def test_the_recorded_pa_a9_commands_print_nothing(self):
+        commands = self.commands()
+        self.assertEqual(len(commands), 3)
+        for command in commands:
+            self.assertTrue(command.startswith("rg "), command)
+            run = subprocess.run(["bash", "-c", command], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual((run.stdout, run.stderr, run.returncode), ("", "", 1), command)
 
     def test_no_preset_file_names_an_address_an_email_or_a_fingerprint(self):
         for rel in PRESET_FILES:
@@ -298,16 +304,13 @@ class DenySource(unittest.TestCase):
 
 
 class Pa1(unittest.TestCase):
-    """PA-A1 with the recorded command as the acceptance file holds it (amended by design PR 75) plus the glob for the deny source: it
-    prints nothing."""
+    """PA-A1 with the recorded command as the acceptance file holds it (amended by design PRs 75 and 83): it prints nothing."""
 
     @staticmethod
     def command():
         text = read("docs/cr/CR-57/acceptance-criteria.md")
         block = text.split("## The PA-A1 command", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
-        # The one exclusion this PR adds to the recorded command (see the module docstring): the deny source names the tools of ADR-001
-        # section 5. The acceptance file is an approved record and is not edited here; the follow-up PR for it lists this glob.
-        return shlex.split(block.replace("\\\n", " ")) + ["--glob", "!.claude/deny.platform.txt"]
+        return shlex.split(block.replace("\\\n", " "))
 
     @unittest.skipUnless(shutil.which("rg"), "ripgrep is required")
     def test_the_recorded_command_prints_nothing(self):
