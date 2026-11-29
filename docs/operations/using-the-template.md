@@ -98,6 +98,8 @@ merges. **Sync**: when the template publishes a new tag, Claude Code runs a scri
 
 ## 2. Prerequisites
 
+This manual covers the SSH-connected AI lab. A WSL-connected AI lab is planned and will be added after its own design.
+
 1. **Accounts.** The approver's account owns the repository. The machine account `<bot>` exists and is a collaborator of the platform
    repositories ([github-setup.md](github-setup.md) Part 2). One machine account serves every project.
 2. **Token T1** (the lab's GitHub token): a classic token of `<bot>` with the scopes `repo`, `workflow`, and `read:org`, valid 90 days
@@ -801,6 +803,8 @@ tag, and the refusals of a downgrade, an unknown tag, a dirty tree, the wrong br
 | F5 | No file of this repository holds the allowlist that the preset's second post-init action asks to update. |
 | F6 | `github-setup.md` A.1 says "Always suggest updating pull request branches" is On; CR-43 says Off. |
 | F7 | The template ships no CR issue form, although its manifest lists `.github/ISSUE_TEMPLATE/cr.md` as owned. |
+
+**Not covered:** a WSL-connected AI lab. It is planned as a second lab host and will be added after its own design.
 
 **Not verified:**
 
