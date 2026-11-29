@@ -52,7 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catango/ai-software-template
-          ref: a0ecf1a1afe4ac83bf935c21f9d1c7be0d275e08
+          ref: 7ec7c0090db9dc47d36175b2c030f919dfca4b57 # v0.1.0
           path: .preset-template
           persist-credentials: false
 
