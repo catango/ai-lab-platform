@@ -127,6 +127,8 @@ getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }'
 
 **Expect:** `ID=debian` and `VERSION_ID="13"`; if the release is older, stop and tell the approver (LC-1 would fail, and nothing is upgraded in place). `adduser` asks the admin's password for `<admin-user>` once: choose a password only the owner knows. `id -nG <ai-user>` prints only the AI user's own group, with no `sudo`, `docker`, `lxd`, or `disk`. The last command lists exactly the two accounts. Leave the shell with `exit`.
 
+**Which account Claude uses.** The Claude Code connection of Claude Desktop runs as the distribution's non-root default user (stated by the approver, design WF-7). The default user is `<ai-user>`: phase 1 of lab setup writes it into `/etc/wsl.conf` (`[user] default`), and until the restart of part 3.3 the default is still root. So do not connect Claude Desktop to `<distro>` before phase 2 has finished; the probe in part 5 proves the session user.
+
 ## 3. Lab setup (lab admin, from a release tag)
 
 ### 3.1 The clone

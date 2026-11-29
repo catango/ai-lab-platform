@@ -60,7 +60,7 @@ Before W2 merges: close this PR; nothing changed. After: the revert order of the
 - CR-57 is merged and implemented (PRs 0 to 10 and 4a, #77 and #78 follow-ups): the lab contract, lab setup, the token step, the lab check, and the user-level deny layer exist as ADR-012 describes them.
 - The preset and the template (CR-39) are merged; the end-to-end test of the template is a separate CR.
 - The approver reviews and merges; Claude Code never merges, approves, tags, or changes settings.
-- Assumed and **Not verified**: Debian 13 is what Microsoft's online list installs (WF-30); the distribution's file system takes `chattr +i`; the effective signs of disabled interop and automount; Desktop's WSL session user, login, installation, and need of interop (WF-7 to WF-10); that distributions are per Windows user and that all of an account's WSL 2 distributions share one VM (WF-29, WT-13).
+- Assumed and **Not verified**: Debian 13 is what Microsoft's online image installs (the approver's choice, WD-4; WF-30); the distribution's file system takes `chattr +i`; the effective signs of disabled interop and automount; Desktop's WSL session login, installation, and need of interop (WF-8 to WF-10), and that it runs as the non-root default user (the approver's statement, WF-7); that distributions are per Windows user and that all of an account's WSL 2 distributions share one VM (WF-29, WT-13).
 
 ## 8. What is still open, and who decides
 
