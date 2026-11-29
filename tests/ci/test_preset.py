@@ -1,9 +1,11 @@
-"""CR-57 plan PR 10 (`preset`): this platform's preset for the template (ADR-008 decision 14): `docs/PLATFORM.md`, the deny list source
-`.claude/deny.platform.txt`, and the preset configuration `config/preset.yaml` (PA-A9, PA-A10, PA-A1 final run, ADR-010 size budget,
-design interactions I-8 and I-12).
+"""This platform's preset for the template (ADR-008 decision 14): `docs/PLATFORM.md`, the deny list source `.claude/deny.platform.txt`, and
+the preset configuration `preset.toml` (CR-57 plan PR 10: PA-A9, PA-A10, PA-A1 final run, ADR-010 size budget, design interactions I-8 and
+I-12; CR-39 design sections 3, 5, 9, and 14: the configuration, the infrastructure-tool entries).
 
-Text checks over this repository only. The template repository has no built files to read (O-13, U-9), so nothing here claims a check
-against it. The words the removal PRs search for are built from parts, so this file does not itself match the PA-A1 command.
+Text checks over this repository only; the schema of the configuration and the comparison with the template's core list are
+`scripts/preset-init-check` and `scripts/preset-deny-check`, which CI runs against a pinned checkout of the template. The words the removal
+PRs search for are built from parts, so this file does not itself match the PA-A1 command. PA-A1 and PA-A9 run the commands as the
+approved acceptance file of CR-57 records them (amended by design PR 83: the deny source may name the infrastructure tools).
 """
 import importlib.machinery
 import importlib.util
@@ -12,12 +14,13 @@ import re
 import shlex
 import shutil
 import subprocess
+import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLATFORM = "docs/PLATFORM.md"
 DENY = ".claude/deny.platform.txt"
-CONFIG = "config/preset.yaml"
+CONFIG = "preset.toml"
 PRESET_FILES = (PLATFORM, DENY, CONFIG)
 
 
@@ -42,9 +45,9 @@ def project_value(section, key):
     return value.group(1).strip()
 
 
-def preset_value(key):
-    value = re.search(rf"^[ \t]*{key}:[ \t]*\"?([^\"#\n]*?)\"?[ \t]*(?:#.*)?$", read(CONFIG), re.M)
-    return value.group(1).strip() if value else None
+def preset():
+    """The parsed `preset.toml`."""
+    return tomllib.loads(read(CONFIG))
 
 
 def rules(rel):
@@ -60,33 +63,68 @@ class Files(unittest.TestCase):
 class Pa9NoRemovedSubjects(unittest.TestCase):
     """PA-A9: none of the removed subjects (the cloud CLI, the infrastructure tools, the lab-hosted operator machine) is in the preset."""
 
-    def test_no_preset_file_names_a_removed_subject(self):
-        for rel in PRESET_FILES:
+    def test_the_prose_and_the_configuration_name_no_removed_subject(self):
+        """The deny source is covered by the recorded commands below, which allow the six infrastructure-tool entries and nothing else."""
+        for rel in (PLATFORM, CONFIG):
             hits = [m.group(0) for m in STALE_TERMS.finditer(read(rel))]
             self.assertEqual(hits, [], rel)
 
+    def test_the_deny_source_names_the_infrastructure_tools_of_adr_001_section_5(self):
+        """CR-39 design section 5: the template's core list names no infrastructure tool, so the platform list carries them."""
+        text = read(DENY)
+        for tool in (parts("terra", "form apply"), parts("terra", "form destroy"), parts("terra", "form import"), parts("to", "fu apply"),
+                     parts("to", "fu destroy"), parts("o", "ci *")):
+            self.assertIn(f"Bash({tool}", text)
+
+    @staticmethod
+    def commands():
+        """The commands of the fenced block under "The PA-A9 commands", one per line once the `\\` continuations are joined."""
+        text = read("docs/cr/CR-57/acceptance-criteria.md")
+        block = text.split("## The PA-A9 commands", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+        return [line.strip() for line in block.replace("\\\n", " ").splitlines() if line.strip()]
+
     @unittest.skipUnless(shutil.which("rg"), "ripgrep is required")
-    def test_the_recorded_pa_a9_command_prints_nothing(self):
-        command = ["rg", "-n", "-i", "-w", "-e", A, "-e", B, "-e", LABOP, PLATFORM, DENY]
-        run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual((run.stdout, run.stderr, run.returncode), ("", "", 1))
+    def test_the_recorded_pa_a9_commands_print_nothing(self):
+        commands = self.commands()
+        self.assertEqual(len(commands), 3)
+        for command in commands:
+            self.assertTrue(command.startswith("rg "), command)
+            run = subprocess.run(["bash", "-c", command], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual((run.stdout, run.stderr, run.returncode), ("", "", 1), command)
 
     def test_no_preset_file_names_an_address_an_email_or_a_fingerprint(self):
         for rel in PRESET_FILES:
             self.assertEqual(FIXED_WINDOW.findall(read(rel)), [], rel)
 
-    def test_no_preset_file_names_an_account_but_the_owner_of_the_repository_path(self):
-        """The machine account is named nowhere. The owner login of the platform repository (the approver's account at this revision) is
-        only the owner part of a public repository path: inside a qualified reference of PLATFORM.md and on the `owner:` line of the
-        configuration."""
+    def test_the_seeded_files_name_no_account_but_the_owner_of_the_repository_path(self):
+        """The two seeded files, which every generated repository carries, name no account. The owner login of the platform repository
+        (the approver's account at this revision) is only the owner part of a public repository path: inside a qualified reference of
+        PLATFORM.md."""
         owner, repo = project_value("github", "owner"), project_value("project", "name")
-        for rel in PRESET_FILES:
+        for rel in (PLATFORM, DENY):
             text = read(rel)
             self.assertNotIn(project_value("github", "machine_login"), text, rel)
             text = re.sub(rf"{re.escape(owner)}/{re.escape(repo)}:ADR-[0-9]+", "", text)
-            text = re.sub(rf"^[ \t]*owner:[ \t]*{re.escape(owner)}[ \t]*$", "", text, flags=re.M)
             self.assertNotIn(project_value("github", "approver_login"), text, rel)
             self.assertNotIn(owner, text, rel)
+
+    def test_each_login_of_the_configuration_appears_only_on_its_key_line_and_in_repository_paths(self):
+        """The template's schema requires the owner, the approver, and the machine account. The owner and approver login appear on their
+        key lines and as the owner part of the paths in `design_repos` and `template.source`; the machine account on its key line only."""
+        text = read(CONFIG)
+        owner, approver, machine = (project_value("github", key) for key in ("owner", "approver_login", "machine_login"))
+        self.assertRegex(text, rf'(?m)^machine_login = "{re.escape(machine)}"$')
+        self.assertEqual(len(re.findall(re.escape(machine), text)), 1)
+        rest = text
+        for key, login in (("owner", owner), ("approver_login", approver)):
+            rest, count = re.subn(rf'(?m)^{key} = "{re.escape(login)}"$', "", rest)
+            self.assertEqual(count, 1, key)
+        rest, count = re.subn(rf'(?m)^source = "{re.escape(owner)}/[A-Za-z0-9._-]+"$', "", rest)
+        self.assertEqual(count, 1)
+        rest, count = re.subn(rf'(?m)^design_repos = \["{re.escape(owner)}/[A-Za-z0-9._-]+"\]$', "", rest)
+        self.assertEqual(count, 1)
+        for login in {owner, approver, machine}:
+            self.assertNotIn(login, rest.replace(f'machine_login = "{machine}"', ""), login)
 
 
 class Budget(unittest.TestCase):
@@ -156,22 +194,74 @@ class PlatformMd(unittest.TestCase):
 
 
 class PresetConfiguration(unittest.TestCase):
-    """I-12: the repository name is in `config/project.yaml` and in the preset's configuration, and the rename follow-up (plan row C)
-    changes both. The qualified references of PLATFORM.md must follow the same name, so a rename that updates only the configuration fails
-    here instead of leaving a dead reference in every generated repository."""
+    """The configuration of `initialize-project --config` (CR-39 design sections 3 and 14, ADR-008 decision 14): every value comes from a
+    record of this repository, none is guessed. The schema itself is the template's; `scripts/preset-init-check` runs the real validator."""
+
+    def setUp(self):
+        self.config = preset()
+
+    def test_the_keys_are_the_ones_of_the_design(self):
+        self.assertEqual(sorted(self.config), ["architectures", "github", "post_init_actions", "preset", "project", "schema_version",
+                                               "template", "workflow"])
+        self.assertEqual(sorted(self.config["github"]), ["approver_id", "approver_login", "machine_login", "owner", "visibility"])
+        self.assertEqual(sorted(self.config["workflow"]), ["design_repos", "operator_paths"])
+
+    def test_the_identities_are_those_of_config_project_yaml(self):
+        github = self.config["github"]
+        for key in ("owner", "approver_login", "machine_login"):
+            self.assertEqual(github[key], project_value("github", key), key)
+        self.assertNotEqual(github["approver_login"], github["machine_login"])
+        self.assertIsInstance(github["approver_id"], int)
+        self.assertGreater(github["approver_id"], 0)
+        self.assertNotEqual(github["approver_id"], int(project_value("github", "machine_user_id")))
+
+    def test_the_visibility_is_public(self):
+        """RR-10: public by default."""
+        self.assertEqual(self.config["github"]["visibility"], "public")
+
+    def test_the_template_source_and_the_design_repository(self):
+        owner, repo = project_value("github", "owner"), project_value("project", "name")
+        self.assertEqual(self.config["template"]["source"], f"{owner}/ai-software-template")
+        self.assertEqual(self.config["workflow"]["design_repos"], [f"{owner}/{repo}"])
 
     def test_the_platform_repository_is_the_project_of_the_configuration(self):
-        self.assertEqual(preset_value("repository"), project_value("project", "name"))
-        self.assertEqual(preset_value("owner"), project_value("github", "owner"))
+        """I-12: the repository name is in `config/project.yaml`, in `design_repos`, and in the qualified references of PLATFORM.md; a
+        rename that updates only one of them fails here instead of leaving a dead reference in every generated repository."""
+        owner, repo = project_value("github", "owner"), project_value("project", "name")
+        self.assertIn(f"{owner}/{repo}", self.config["workflow"]["design_repos"])
+        self.assertIn(f"{owner}/{repo}:ADR-", read(PLATFORM))
+
+    def test_the_architectures_are_those_of_config_project_yaml(self):
+        project = read("config/project.yaml")
+        names = re.findall(r"^  - name: (\S+)$", project, re.M)
+        runners = re.findall(r"^    runner: (\S+)$", project, re.M)
+        private = re.findall(r"^    runner_private: (\S+)$", project, re.M)
+        self.assertEqual([(a["name"], a["runner"], a["runner_private"]) for a in self.config["architectures"]],
+                         list(zip(names, runners, private)))
+
+    def test_a_generated_project_has_no_operator_paths(self):
+        """ADR-003 PC-8: the list starts empty in a newly generated repository; the deny entries for the operator scripts stay (ADR-001
+        section 5)."""
+        self.assertEqual(self.config["workflow"]["operator_paths"], [])
+        self.assertIn("Bash(scripts/operator/*)", rules(DENY))
 
     def test_the_configuration_names_the_two_seeded_files_it_supplies(self):
-        self.assertEqual(preset_value("platform_md"), PLATFORM)
-        self.assertEqual(preset_value("deny_platform"), DENY)
+        self.assertEqual(self.config["preset"], {"platform_doc": PLATFORM, "deny_platform": DENY})
         for rel in (PLATFORM, DENY):
             self.assertTrue((ROOT / rel).is_file())
 
-    def test_the_name_is_stated_once_in_the_configuration(self):
-        self.assertEqual(len(re.findall(re.escape(project_value("project", "name")), read(CONFIG))), 1)
+    def test_the_post_init_actions_are_the_three_of_the_design(self):
+        """CR-39 design section 4 (TC-2): the machine account as collaborator, the AC1-1 allowlist by a change PR here, the rulesets before
+        the init PR merges. Print only; each is at most 300 characters, the limit of the schema."""
+        actions = self.config["post_init_actions"]
+        self.assertEqual(len(actions), 3)
+        for fragment, action in zip(("collaborator", "allowlist", "rulesets before the init pull request merges"), actions):
+            self.assertIn(fragment, action)
+            self.assertLessEqual(len(action), 300)
+
+    def test_the_file_has_no_old_directory_for_it(self):
+        """The pointer file of CR-57 plan PR 10 is replaced by this configuration."""
+        self.assertFalse((ROOT / "config" / "preset.yaml").exists())
 
 
 class DenySource(unittest.TestCase):
@@ -214,7 +304,7 @@ class DenySource(unittest.TestCase):
 
 
 class Pa1(unittest.TestCase):
-    """PA-A1 with the recorded command as the acceptance file holds it (amended by design PR 75): it prints nothing."""
+    """PA-A1 with the recorded command as the acceptance file holds it (amended by design PRs 75 and 83): it prints nothing."""
 
     @staticmethod
     def command():

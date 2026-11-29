@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Runs the real `initialize-project` of the software template with this platform's preset (preset.toml) on a scratch copy of a template
+# checkout, and checks what a generated repository would get (CR-39 design sections 3, 4, and 14):
+#   1. the configuration is accepted (the dry run exits 0 and writes nothing);
+#   2. the run without --dry-run exits 0, and the seeded docs/PLATFORM.md and .claude/deny.platform.txt equal the preset's files byte for byte;
+#   3. the template's own gate check deny-list passes on the generated tree: its settings.json holds every core and preset entry.
+# Usage: scripts/preset-init-check --template DIR      (DIR is a checkout of the template, for example CI's pinned one)
+# Only the scratch copy under a mktemp directory is written, and it is removed at the end. DIR itself is never modified or run inside.
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/preset-init-check --template DIR" >&2
+  exit 2
+}
+
+[[ $# -eq 2 && $1 == --template && -d $2 ]] || usage
+template=$(cd -- "$2" && pwd -P)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+[[ -f $template/scripts/initialize-project ]] || {
+  echo "preset-init-check: $template is not a checkout of the template (no scripts/initialize-project)" >&2
+  exit 2
+}
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+tree=$work/tree
+mkdir -- "$tree"
+cp -a -- "$template/." "$tree/"
+if ! git -C "$tree" rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -C "$tree" init -q; fi
+git -C "$tree" add -A
+
+fail() {
+  echo "preset-init-check: $*" >&2
+  exit 1
+}
+
+before=$(git -C "$tree" status --porcelain)
+python3 -I "$tree/scripts/initialize-project" --config "$root/preset.toml" --dry-run --root "$tree" >"$work/dry-run.txt" 2>&1 ||
+  fail "the dry run refused the configuration (first lines: $(head -n 3 "$work/dry-run.txt" | tr '\n' ' '))"
+[[ $(git -C "$tree" status --porcelain) == "$before" ]] || fail "the dry run changed the tree"
+
+python3 -I "$tree/scripts/initialize-project" --config "$root/preset.toml" --root "$tree" >"$work/run.txt" 2>&1 ||
+  fail "the run refused the configuration (first lines: $(head -n 3 "$work/run.txt" | tr '\n' ' '))"
+cmp -s -- "$root/docs/PLATFORM.md" "$tree/docs/PLATFORM.md" || fail "the seeded docs/PLATFORM.md differs from the preset's"
+cmp -s -- "$root/.claude/deny.platform.txt" "$tree/.claude/deny.platform.txt" || fail "the seeded .claude/deny.platform.txt differs from the preset's"
+
+git -C "$tree" add -A
+bash "$tree/scripts/quality-gate.sh" --only deny-list >"$work/gate.txt" 2>&1 || fail "gate check deny-list failed on the generated tree: $(head -n 5 "$work/gate.txt" | tr '\n' ' ')"
+
+removed=$(grep -c '^  remove ' "$work/dry-run.txt" || true)
+actions=$(grep -cE '^  [0-9]+\. ' "$work/run.txt" || true)
+echo "preset-init-check: configuration accepted; dry run wrote nothing (it listed ${removed} template-only removals); seeded files equal the preset's; deny-list passes; ${actions} post-init actions printed"

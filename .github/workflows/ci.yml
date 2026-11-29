@@ -44,6 +44,26 @@ jobs:
         shell: bash
         run: ./scripts/quality-gate.sh --strict
 
+      # The preset against the software template (CR-39 design sections 5 and 14, ADR-008 decision 14): a read-only checkout of the public
+      # template at a pinned full commit SHA, never a branch or a tag. The two scripts read it and run its `initialize-project` on a scratch
+      # copy; nothing from it enters the workspace tree and nothing is vendored. To move the pin, change `ref` in a change PR and read both
+      # outputs: a new core entry shows as a core entry beyond ADR-001 section 5 (or a finding), a changed schema as a refused configuration.
+      - name: Check out the software template at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: catango/ai-software-template
+          ref: a0ecf1a1afe4ac83bf935c21f9d1c7be0d275e08
+          path: .preset-template
+          persist-credentials: false
+
+      - name: Core deny list plus the preset list cover ADR-001 section 5
+        shell: bash
+        run: python3 -I scripts/preset-deny-check --template .preset-template
+
+      - name: The template accepts the preset and seeds its two files
+        shell: bash
+        run: scripts/preset-init-check --template .preset-template
+
   # The operator half of the PA-28 job (CR-57 PA-A14, PA-A18, PA-A21, PA-A26, PA-A27, PA-A29, PA-A30; design C-4, C-5): the operator
   # configuration in a pinned Debian 13 container (as root, so no become) with two accounts and one key each, in a disposable clone whose
   # local bare origin has main at the head of the pull request and an unpushed local v* test tag on that commit, so the release check of

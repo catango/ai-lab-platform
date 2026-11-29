@@ -1,0 +1,54 @@
+# This platform's preset for the software template (ADR-008 decision 14; CR-39 design sections 3, 9, and 14).
+#
+#   scripts/initialize-project --config preset.toml
+#
+# The configuration of `initialize-project` plus two seeded files that sit below it, at the paths the generated repository gets them:
+# docs/PLATFORM.md and .claude/deny.platform.txt. The template reads the two files relative to this file's directory and refuses a path that
+# leaves it, so this file is at the root of the repository, where both are below it.
+#
+# Every value comes from a record of this repository: config/project.yaml (logins, `architectures`, `operator_paths` form), ADR-001 and
+# ADR-012 (machine account, AC1-1), ADR-003 (`approver_id`, `design_repos`), ADR-008 decision 14, ADR-011 and CR-18 (operator scripts),
+# docs/operations/new-project.md (post-init actions). `approver_id` is the public numeric id of the approver's account, read from the public
+# user endpoint of GitHub; it is not a secret.
+#
+# The one per-project value is `project.name`: copy this file with docs/PLATFORM.md and .claude/deny.platform.txt to a scratch directory
+# (same relative layout; docs/operations/new-project.md, step 4), set the name of the new repository (and, if wanted, the description),
+# and pass the copy. `new-project` is a placeholder that the schema accepts.
+# tests/ci/test_preset.py checks this file against the records of this repository; scripts/preset-init-check against the template's schema.
+schema_version = 1
+
+post_init_actions = [
+  "Add the machine account as a collaborator of the new repository and accept the invitation (user only). That collaborator list is the AC1-1 allowlist of token T1.",
+  "Update the AC1-1 allowlist by a change PR in the platform repository, then run the allowlist audit (docs/operations/new-project.md, step 6).",
+  "Apply the printed branch and tag rulesets before the init pull request merges (user only).",
+]
+
+[project]
+name = "new-project"
+description = "Generated from the software template with the platform preset."
+
+[github]
+owner = "catango"
+approver_login = "catango"
+approver_id = 25507517
+machine_login = "catango-gh-bot"
+visibility = "public"
+
+[template]
+source = "catango/ai-software-template"
+
+[workflow]
+design_repos = ["catango/ai-lab-platform"]
+# A generated project has no operator paths (ADR-003 PC-8: the list starts empty and PC-8 and `operator-contract` are inactive). A project
+# that has operator scripts adds its own paths and, if its scripts start programs, `operator_commands` (ADR-011, CR-18 OP-2: scripts live
+# under `scripts/operator/`). The deny entries for `scripts/operator/*` stay in deny.platform.txt: ADR-001 section 5 lists them.
+operator_paths = []
+
+[[architectures]]
+name = "amd64"
+runner = "ubuntu-24.04"
+runner_private = "ubuntu-24.04"
+
+[preset]
+platform_doc = "docs/PLATFORM.md"
+deny_platform = ".claude/deny.platform.txt"

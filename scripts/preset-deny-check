@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""The template's core deny list plus this platform's preset list cover ADR-001 section 5 (CR-39 design sections 5 and 14).
+
+    scripts/preset-deny-check --template DIR [--strict]
+
+DIR is a checkout of the software template (CI checks it out at a pinned commit). Three files are compared, one entry per line,
+blank lines and lines that start with # ignored:
+
+  core      DIR/.claude/required-deny.txt            the template's generic core list (read, never copied into this repository)
+  platform  .claude/deny.platform.txt                this repository's preset list, seeded into every generated project
+  adr       workspace/claude-user/required-deny.txt  ADR-001 section 5 in entry form: the list that lab setup installs on every AI lab
+                                                     (the ADR's table names rule classes, not entries; tests/lab/test_deny_drift.py ties the file to
+                                                     settings.json and the lab copies, tests/ci/test_preset_deny_check.py::AdrTie to the ADR text)
+
+Findings (exit 1):
+  missing   an entry of ADR-001 section 5 that neither the core nor the platform list carries (a rule would be dropped)
+  beyond    a platform entry that ADR-001 section 5 does not list (the preset must add no rule)
+  twice     an entry in both the core and the platform list, or repeated inside one file
+  extra     only with --strict: a core entry that ADR-001 section 5 does not list (literal equality)
+
+Without --strict the extras are only counted: the template's core list is stricter than ADR-001 section 5 (it names more GraphQL
+mutations and the tag and release endpoints), and a stricter core list never drops a rule.
+Exit codes: 0 covered, 1 findings, 2 usage error or an unreadable file. Standard library only; reads three files and starts one
+`git rev-parse` in DIR to print the commit it read. Nothing is written.
+"""
+import argparse
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ADR = "workspace/claude-user/required-deny.txt"
+PLATFORM = ".claude/deny.platform.txt"
+CORE = ".claude/required-deny.txt"
+
+
+def entries(path):
+    """The rule lines of a list file, in order."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"preset-deny-check: cannot read {path}: {error.__class__.__name__}", file=sys.stderr)
+        sys.exit(2)
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def compare(core, platform, adr, strict=False):
+    """The findings, as (kind, entry) pairs in a fixed order, and the number of core entries that ADR-001 section 5 does not list."""
+    findings = []
+    for name, rows in (("core", core), ("platform", platform), ("adr", adr)):
+        for entry in sorted({e for e in rows if rows.count(e) > 1}):
+            findings.append(("twice", f"{entry}  (repeated in the {name} list)"))
+    covered = set(core) | set(platform)
+    findings += [("missing", e) for e in adr if e not in covered]
+    findings += [("beyond", e) for e in platform if e not in set(adr)]
+    findings += [("twice", f"{e}  (in the core and the platform list)") for e in platform if e in set(core)]
+    extras = [e for e in core if e not in set(adr)]
+    if strict:
+        findings += [("extra", e) for e in extras]
+    return findings, len(set(extras))
+
+
+def commit_of(directory):
+    run = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    return run.stdout.strip() if run.returncode == 0 else "unknown"
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="preset-deny-check", description=__doc__.split("\n")[0])
+    parser.add_argument("--template", required=True, type=pathlib.Path, help="a checkout of the software template")
+    parser.add_argument("--strict", action="store_true", help="also fail on core entries that ADR-001 section 5 does not list")
+    args = parser.parse_args(argv)
+    core = entries(args.template / CORE)
+    platform = entries(ROOT / PLATFORM)
+    adr = entries(ROOT / ADR)
+    if not core or not platform or not adr:
+        print("preset-deny-check: a list has no entries", file=sys.stderr)
+        return 2
+    findings, extras = compare(core, platform, adr, args.strict)
+    for kind, entry in findings:
+        print(f"{kind}: {entry}")
+    print(f"preset-deny-check: template {commit_of(args.template)}: core {len(core)}, platform {len(platform)}, ADR-001 section 5 {len(adr)}; "
+          f"{len(findings)} finding(s); core entries beyond ADR-001 section 5: {extras}")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
