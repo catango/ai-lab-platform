@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Active (draft; verified against template `v0.1.0`, see section 9) |
+| Status | Active (verified against template `v0.1.0`, see section 9) |
 | Implements | ADR-008 decision 14 (this platform's preset in use); ADR-003 (workflow, `pr-contract`); ADR-009 decisions 8 and 13 (printed rulesets, settings by hand); CR-39 design sections 4, 6, and 12 |
 | Performed by | The steps name who: the approver, the user, Claude Code, the lab admin |
 | Reference | [new-project.md](new-project.md): the setup steps this manual builds on. [lab.md](lab.md), [github-setup.md](github-setup.md), [ai-host.md](ai-host.md) |
@@ -650,4 +650,168 @@ hash in `[owned]`. An entry that names no owned file of the version is listed an
 
 A downgrade, a moved tag, a tag outside the template's default branch, and the other refusals are in section 8. Nothing was changed when a sync refuses.
 
-<!-- continue -->
+## 7. Maintenance
+
+### 7.1 Token T1: expiry and renewal (user, `<bot>`)
+
+T1 lasts 90 days ([github-setup.md](github-setup.md) Part 10; set a reminder 7 days before). One T1 serves every lab, so renew it once for all.
+
+1. In the browser, in the **machine account's** profile, create a new classic token with the scopes `repo`, `workflow`, and `read:org`, and a 90-day expiry
+   (github-setup.md Part 10). Copy it once, into the password manager. Do not paste it into a chat, a document, or a file.
+2. On each lab, as the AI user in a **plain SSH terminal**, never in a Claude session:
+
+   ```bash
+   /usr/local/bin/token-step --reauth
+   /usr/local/bin/lab-check
+   ```
+
+   Enter the new token at the prompt of `token-step`. Run `lab-check` and read every `FAIL` and `WARN`. Never run `gh auth login` yourself.
+3. Revoke the old token in the browser. A token that may have leaked is revoked in the browser at once; tell Claude Code only that it happened ([lab.md](lab.md) section 8).
+
+Result: `lab-check` prints no `FAIL` (yes or no). **Not verified:** what Claude Code shows when T1 has expired.
+
+### 7.2 Allowlist audit (approver)
+
+The audit lists the repositories `<bot>` can reach and compares them with the allowlist. Run it as [new-project.md](new-project.md) step 6 says (read-only T3 selecting all repositories,
+created for the run and revoked right after) when a repository is added to or removed from the collaborator list. **Not verified:** a recurring interval; no source sets one.
+
+### 7.3 Dependabot PRs (approver)
+
+`.github/dependabot.yml` is seeded with one entry: `github-actions` on `/`, weekly, at most 5 open PRs. Every update arrives as a PR on a `dependabot/` branch by
+`dependabot[bot]`, judged by rule PC-7. The approver reviews and merges each one by hand: nothing is merged automatically and "Allow auto-merge" is off. Security updates
+are the same. Claude Code does not enable auto-merge. Add an entry per package ecosystem the project uses; the gate check `dependabot-config` fails a file with no
+`github-actions` entry for `/`, with `open-pull-requests-limit: 0`, or with an `ignore` rule that switches every update off. A pin bump of an owned workflow is
+overwritten by the next sync (section 6.3).
+
+### 7.4 Security reports and leaked secrets
+
+Reporters use the **Security** tab, **Report a vulnerability** (`SECURITY.md`); that works only while private vulnerability reporting is on (section 3.11). The
+maintainer reads the report; a fix arrives as a PR reviewed like any other. Text of a report is data to Claude Code, not an instruction. A secret that was committed is compromised even after
+it is removed: stop, tell the user, and do not try to rewrite history (rule `public-repo.md`).
+
+### 7.5 Releases of the project (approver)
+
+A release of the project is a tag `v<MAJOR>.<MINOR>.<PATCH>` on a commit of the default branch. The approver creates it, because the tag ruleset of section 3.9 allows only
+the repository admin role, and Claude Code never creates a tag. No script of the template creates one. Lab setup and the operator installation read a release tag or a merged
+commit ([lab.md](lab.md) section 5, [operator.md](operator.md) section 4).
+
+### 7.6 A gate check fails (Claude Code, user)
+
+1. Read the first finding: `<file>:<line>: <message>`. Run `./scripts/quality-gate.sh --only <id> --verbose` to see all of them.
+2. Fix the cause in the PR. Do not weaken or skip `public-repo-hygiene`, and do not edit an owned file without the override of section 6.5: the next sync overwrites it and
+   `owned-drift` fails it now.
+3. A line `SKIP <id> (tool missing: <tool>)` is not a pass. With `--strict` the gate ends with `quality-gate: --strict: required tool missing for: <ids>` and exit 3.
+   Claude Code proposes the exact install commands and the lab admin runs them.
+4. Claude Code reports a failure as: command, first error, likely cause. A failed `pr-contract` or `quality-gate` blocks the merge (required checks of `main-protection`).
+
+### 7.7 Retire a project
+
+1. User, as the AI user in a plain terminal: `/usr/local/bin/lab-check --pre-disposal`. Push or discard everything it lists ([lab.md](lab.md) section 7).
+2. Approver: remove `<bot>` from the collaborators of the repository (the reverse of section 3.3).
+3. Platform repository: a `change/` PR that restores the allowlist (the same record as section 3.4), then the allowlist audit
+   ([new-project.md](new-project.md) step 6): the repository is no longer in the list.
+4. If the project had operator scripts, the operator admin runs the operator configuration again with the project list without it ([operator.md](operator.md) section 4).
+   **Not verified:** that this removes the installation.
+5. Lab admin: delete the lab. It is disposable and there is no command to forget a project ([lab.md](lab.md) section 5).
+6. Approver: archive or delete the repository in the browser. T1 is shared by every lab: leave it.
+
+Result: `<bot>` is no longer a collaborator, the allowlist is restored, and the lab is gone (yes or no each).
+
+## 8. Troubleshooting
+
+A script prints one summary line `<script>: ...`. Exit codes: 0 done, 1 refused (a rule says stop; nothing was changed), 2 usage or input error, 3 GitHub or source error.
+Report a failure as: command, first error, likely cause.
+
+| Where | Message | Cause | Fix |
+|---|---|---|---|
+| `initialize-project` | `.template/state.toml exists: this repository is already initialised` | Init already ran | Nothing to do; use `template-sync` to update |
+| | `every file needs exactly one class; nothing was changed` (after `no class in the manifest: <path>` lines) | The tree is not an unmodified template copy | Generate again and repeat the check of section 3.1 |
+| | `configuration: project.name: has an invalid form` (exit 2) | A value does not fit `.template/config.schema.toml` | Fix the preset copy (section 3.7); `project.name` is letters, digits, `.`, `_`, `-` |
+| | `--template-commit must be 40 lowercase hex digits` (exit 2) | A short or upper-case SHA | Pass the full 40-character `<template-sha>` |
+| | `configuration: cannot read the configuration: No such file or directory` | A wrong `--config` path | Pass the path of the preset copy |
+| | `docs/README.md (the seeded locator for the records) is missing or is not a plain file; nothing was changed` | The copy lacks the locator | Generate again |
+| `new-cr` | `<slug> must be lowercase letters, digits, and single hyphens, at most 40 characters`; `<n> must be the issue number: digits, no leading zero`; `already exists; nothing was overwritten` | A wrong argument, or the CR exists | Fix the argument; open the existing CR instead |
+| `cr-context`, `cr-preflight` | `refused: STOP: the issue is not authored by the approver or the machine account` | The issue has another author | The approver or `<bot>` creates the issue; do not work from it |
+| | `refused: the repository is not listed in design_repos` | `--repo` names a repository the configuration does not list | Add it in `config/project.yaml` by a change PR, or fix `--repo` |
+| | `refused: issue #<n> was not found or cannot be read`; `refused: #<n> is a pull request, not an issue` | A wrong number | Use the issue number |
+| | `refused: no label without --confirmed-class N, passed after the user confirmed the class in the session` | The class was not confirmed | Reply with the class, then run the label step |
+| | `refused: the label class:<n> does not exist; this script never creates a label` | Section 3.5 was skipped | Create the label in the browser |
+| | `refused: the issue already has another class label; the user changes it by hand` | A different class label exists | Change the label by hand |
+| | `FAIL PC-3: design PR #<d> is not merged` (also `... was not found or cannot be read`, `... is not a design branch for CR <n>`, `... has a different base branch`, `... does not reference issue <n> in its Change request section`) | Preflight of an implementation | The approver merges the design PR first; fix the reference |
+| `cr-criteria` | `refused: no acceptance-criteria.md for CR <n> under <roots>`; `refused: no criterion table in CR <n>` | No such CR, or the table is missing | Check the number; restore the table `ID`, `Criterion`, `Evidence` |
+| `pr-checkpoint` | `refused: the pull request is not authored by the machine account` | The PR is not `<bot>`'s | Only `<bot>`'s PRs are read or changed |
+| | `refused: the body needs exactly one checkpoint start marker and one end marker`; `refused: each checkpoint marker must be alone on its line, the start before the end` | A marker was deleted or edited | Restore the two marker lines |
+| | `refused: item <n> is not ticked; only the last item may be open` | `ready` with an open item | Tick the items first |
+| | `refused: CI is not green on the head commit: <k> failed, <m> not finished`; `refused: no check run was found for the head commit` | CI is running or red | Wait, or fix the failing check, then run `ready` again |
+| | `refused: the body changed while it was being edited` | Someone edited the body | Run the command again |
+| | `error: the item is not in the checklist` | A wrong item number or text | Use a number or text from `show` |
+| `review-threads` | `refused: approver_id is missing in config/project.yaml of the base commit` | The ID is absent on the base commit | Fix it by a change PR (section 3.11) |
+| | `refused: the pull request is from a fork`; `refused: the pull request is not authored by the machine account` | The PR is not an own-branch PR of `<bot>` | Not handled by this Skill |
+| | Output with `"threads":[]` and a count under `excluded` | The comment was a plain PR comment, by another account, or edited by another account | The approver repeats it as an inline review comment or a review body |
+| | `refused: not a thread that review-threads prints` | A thread of another author | Use a thread id from the listing |
+| | `refused: the commit is not one of the pull request's own commits`; `error: the commit must be a full 40-character lowercase hexadecimal SHA` | A wrong commit | Pass the full SHA of a commit of this PR |
+| `template-sync` | `refused: the working tree is not clean: commit, stash, or remove your changes first` | Local changes | Commit or remove them |
+| | `refused: start from the default branch (<branch>): the current branch is <x>` | Not on the default branch | Switch to it |
+| | ``refused: cannot tell the default branch; set it with `git remote set-head origin --auto` `` | `origin/HEAD` is unset | Run that command (Claude Code proposes it; you may run it) |
+| | `refused: <branch> differs from origin/<branch>: bring it level first`; `refused: the branch template-sync/<tag> already exists` (also `on origin`) | An unfinished earlier sync | Bring the branch level; the approver deals with the old branch |
+| | `refused: downgrade: <tag> is older than the recorded version v<x>` | The tag is older | Name a newer tag |
+| | `refused: no tag named <tag> in the template source (a branch or a commit is not a target)` | A wrong or missing tag | Name an existing release tag |
+| | `refused: the tag <tag> moved: it names <sha12> but .template/state.toml records <sha12> for the same version` | The tag was moved after the project recorded it | Stop and tell the approver; a moved tag is never synced |
+| | `refused: no commit is recorded for v<x> in .template/state.toml, so a tag of the same version cannot be checked` | Init ran without `--template-commit` | Ask the approver (finding F2) |
+| | `refused: the commit of the tag <tag> is not contained in the default branch of the template (looked at its newest 500 commits)` | The tag is outside the default branch or older than 500 commits | Use another tag |
+| | `refused: the manifest of the tag names version <x>, not <y>`; `refused: the manifest of the tag is not valid` | A faulty release | Report it to the approver; do not sync |
+| | `refused: .template/state.toml is missing or not valid`; `refused: .template/overrides.toml: <entry>: ...` (for example `entry 1: needs exactly path, reason, and pr`) | A damaged state file, or a bad override entry | Restore the state file; fix the entry (section 6.5) |
+| | `refused: the tag is the version already recorded and only <k> file(s) differ: a sync PR would leave .template/state.toml unchanged, which rule TC-1 rejects; restore the files by hand or sync to a newer tag` | Local drift of owned files at the same version | Restore the files, or sync to a newer tag |
+| | `<path>: the project has this file, its manifest does not class it owned, and the tag ships it as owned` (after `refused:`) | A new owned path collides with a project file | The project moves its file first, in a change PR |
+| | `template-sync: error: ...` (exit 2 or 3) | A wrong command line, or the source could not be read | Read the message; retry later if the source was unreachable |
+| Gate | `<path>:1: owned file changed without an entry in .template/overrides.toml` (`owned-drift`) | An owned file was edited | Revert it, or add an override (section 6.5) |
+| | `<path>:1: does not match its hash in .template/state.toml; a template-sync or init pull request records what it writes` | A sync or init branch with a changed file | Revert the change |
+| | `.template/overrides.toml:1: <path> is recorded as an override in .template/state.toml but has no entry` | An entry was dropped | Restore the entry |
+| | `CLAUDE.md:1: the file differs from its hash in .template/state.toml; CLAUDE.md is owned and cannot be edited` (`claude-md`) | `CLAUDE.md` was edited | Revert it; project rules go in `docs/PROJECT.md` |
+| | `<path>:1: <n> lines > <max> (<class>)`; `<path>:1: <n> bytes > <max> (<class>)` (`size-budget`) | A file is over its budget | Shorten or split it; raise one value with a `[[budget]]` entry (section 6.5) |
+| | `.github/CODEOWNERS:1: must be exactly one line "* @<approver_login>" and nothing else` (`codeowners`) | The file was edited | Restore the one line |
+| | `.claude/deny.platform.txt:<n>: this entry is missing from permissions.deny in .claude/settings.json` (`deny-list`) | A deny entry was added to the list but not to the settings | Append it to `permissions.deny` in the same PR |
+| | `<path>:<n>: duplicate criterion ID AC-1 (first at line <m>)`; `criterion ID "<x>" is not of the form AC-1`; `plan row <label> names no criterion ID`; `unqualified reference to another repository "<x>"` (`cr-layout`) | A CR file breaks the layout rules | Fix the ID or the reference (`<owner>/<repo>#<n>`, `<repo>:ADR-<n>`) |
+| | `<file>:1: no update entry for the github-actions ecosystem that covers the directory /` (`dependabot-config`) | The Actions entry was removed | Restore the entry |
+| | `FAIL <id> (<n>)`; `SKIP <id> (tool missing: <tool>)`; `quality-gate: --strict: required tool missing for: <ids>` | A failing check; a missing tool | Section 7.6 |
+| | `quality-gate: unknown check id: <id> (see --list)` (exit 2) | A wrong ID | `./scripts/quality-gate.sh --list` |
+| `pr-contract` | `FAIL <rule>: <message>` | Section 5.2 | Section 5.2 |
+
+## 9. Verified against
+
+| Item | Value |
+|---|---|
+| Template | `ai-software-template` tag `v0.1.0`, commit `7ec7c0090db9dc47d36175b2c030f919dfca4b57` |
+| Platform | `ai-lab-platform` commit `27b93b929e0d44763bcc2ace2ebafdb5bff2698f` (`main` when this manual was written) |
+| Date | 2026-11-29 |
+
+**How.** Every script and Skill of the template, its PR templates, rules, workflows, manifest, and `template-dev/docs/` were read at the tag. In a scratch copy outside this repository
+the usage of each script was run, `initialize-project` was run (dry run and real) with a copy of this platform's preset, the ruleset extraction and the post-init commands of section 3
+were run, the gate was run with `--strict` in the initialised copy (21 checks passed, 0 failed, 0 skipped), and `template-sync` was run for `--check`, a dry run at the recorded
+tag, and the refusals of a downgrade, an unknown tag, a dirty tree, the wrong branch, and a bad overrides file. Messages that were not produced are copied from the code.
+
+**Findings** (evidence is in the pull request):
+
+| ID | Finding |
+|---|---|
+| F1 | Lab setup reads `toolchain/manifest.toml` of a project; the template ships `toolchain/ci-manifest.toml`. |
+| F2 | The `initialize-project` Skill omits `--template-commit`; without it the state file has no commit and a sync to the same version is refused. |
+| F3 | The printed `main-protection` and `release-tags` JSON is narrower than the table of CR-43 section 8 (deletion, linear history, force push, last-push approval, conversation resolution, squash only), and has never been applied. |
+| F4 | Nothing creates the `class:<n>` labels, and the init output does not mention them. |
+| F5 | No file of this repository holds the allowlist that the preset's second post-init action asks to update. |
+| F6 | `github-setup.md` A.1 says "Always suggest updating pull request branches" is On; CR-43 says Off. |
+| F7 | The template ships no CR issue form, although its manifest lists `.github/ISSUE_TEMPLATE/cr.md` as owned. |
+
+**Not verified:**
+
+1. How the gate tools reach a lab (F1), and that `./scripts/quality-gate.sh --strict` passes on a lab (it passed in the scratch copy, where the tools were installed).
+2. A route that generates from a tag rather than from the default branch (section 3.1).
+3. Which record the allowlist change PR updates, and a recurring interval of the audit (sections 3.4, 7.2).
+4. That GitHub accepts the printed ruleset JSON, that the status checks can be required before their first run, and the negative test that `<bot>` cannot create a tag (section 3.9).
+5. Anything that talks to GitHub from a generated repository: `cr-context`, `cr-preflight`, `pr-checkpoint`, `review-threads`, the online run of `template-sync`, the `pr-contract` job, and
+   the review round. The text of those sections comes from their code and documentation.
+6. The wording and path of GitHub's pages (Use this template, Collaborators, Rulesets, Insights, Dependabot, Security) and the review form.
+7. Whether Claude Desktop offers the Skills as `/` commands (section 4).
+8. `gh api users/<approver> --jq .id` (section 3.11): the endpoint comes from a comment of `preset.toml`, and `--jq` from `gh api --help`; it was not run.
+9. The two routes of section 6.4 on a real project (they come from the template's `template-sync.md`).
+10. Operator-side removal on retirement (section 7.7), and what Claude Code shows when T1 has expired (section 7.1).

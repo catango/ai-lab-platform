@@ -48,6 +48,7 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; ba
 | [AI host](operations/ai-host.md) | Hosts the AI user needs, the lab and operator contracts, the user-level deny layer (LC-16), the manual probe | Active |
 | [AI lab runbook](operations/lab.md) | Lab setup, token step, lab check, project toolchains, what the PA-A38 check showed, pre-disposal | Active |
 | [New project](operations/new-project.md) | Repository, AI lab, token step, `initialize-project`, operator scripts, allowlist audit, the two-prompt probe | Active |
+| [Using the software template](operations/using-the-template.md) | A new project from the template: roles, start, day-to-day work, PR contract, template sync, maintenance, troubleshooting, what was verified | Active |
 | [Operator machine](operations/operator.md) | Operator configuration, projects, tokens T2 and T3, separation test, rollback | Active |
 | [GitHub setup](operations/github-setup.md) | Stage 0 runbook: accounts, repositories, rulesets, token; scripted parts point at `github-setup`, replaced manual steps are in Appendix A | Executed; shortened by CR-18 |
 
