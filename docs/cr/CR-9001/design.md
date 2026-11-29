@@ -303,3 +303,70 @@ The probe of [new-project.md](../../operations/new-project.md) shows that the us
 ## 6. The manual procedure
 
 [wsl-manual-procedure.md](wsl-manual-procedure.md) holds the procedure in full, with the exact PowerShell and bash commands, who does each step, and the result to expect, from the Windows side to teardown. It becomes `docs/operations/wsl-lab.md` in plan PR W3, after the user-only check W4 has shown which commands behave as written; until then every expected result is marked **unrun**.
+
+## 7. Records amended by proposal
+
+This design edits no record. If the approver accepts it, one follow-up docs-only design PR (the way CR-57 follow-ups R-1 and R-2 did it) applies the decisions and adds "Amended by" rows that take effect on its merge (WD-15). The changes it would make:
+
+| Record | Proposed change |
+|---|---|
+| [ADR-012](../../adr/ADR-012-host-model.md) | Context and decision 1: Z1 may be a WSL distribution; for host type `wsl` Z8 is the Windows machine of the owner. Decision 3: for host type `wsl` there are no keys; the accounts are the AI user, the lab admin, and root, reached through the WSL connection. Decisions 4 to 6: the lab contract gets a host-type column and the new series LW-1 to LW-12; lab setup has the second playbook and its two phases; the token step refuses unless the isolation items pass. Decision 14: the user-level layer is mandatory on WSL. Section 6: the hosts list is unchanged. Section 7: risks RW-1 to RW-8 recorded |
+| [ADR-001](../../adr/ADR-001-trust-model-and-execution.md) | Decision 2 reads "Claude Code runs only through Claude Desktop SSH sessions"; it would add "and, for an AI lab of host type `wsl`, through the Claude Desktop WSL connection, with Claude Code running inside the distribution". The sentence "Local Claude Code sessions on Windows are not used" stays true: nothing runs on Windows. Zone table: Z0, Z1, Z8 notes for WSL. Section 5: the managed file is not a trust anchor on WSL. AC1-5 evidence on WSL. RR-8 note |
+| [Baseline v0.2](../../architecture/baseline-v0.2.md) | Constraint CHG-001 ("no developer tools on Windows") names one exception, the OS-bundled OpenSSH client; WSL is an operating system feature, not a developer tool, and would be named as a second exception (the approver decides, WD-15). Component map: a second lab host type |
+| [ADR-005](../../adr/ADR-005-toolchain.md) | Decision 6 (Ansible provides structure): the `lab` profile has two playbooks with the same manifest profile. No new profile |
+| `docs/operations/` | `ai-host.md` (a WSL column and the LW items), `lab.md` and `new-project.md` (a pointer to the WSL runbook at the steps that differ), the new `wsl-lab.md` (from the manual procedure) |
+| `docs/PLATFORM.md` and the preset | The sentence "a disposable Debian 13 VM that Claude Desktop reaches over SSH" is the platform preset seeded into projects; it changes in a later preset PR, not here |
+| `config/project.yaml` `operator_paths` | Gains `ansible/lab-wsl.yml` and `ansible/roles/wsl_host/` in plan PR W2 (rule PC-8 then applies to them) |
+| `docs/README.md` | A CR row and, after acceptance, the status cells |
+
+## 8. Alternatives considered
+
+| Alternative | Outcome | Reason |
+|---|---|---|
+| Interop and automount left on, with deny rules for Windows programs and paths | Rejected | Deny rules are command-text patterns and not a barrier (RR-P12, RR-P14); the AI user would hold the Windows user's rights (WF-31, WF-32), and every Windows credential would be one command away |
+| Automount on and read-only | Not chosen as the default (WD-1 option 2) | Protects integrity only: reads still run with the owner's rights, so the Windows profile, its keys, and its credential files would be readable |
+| Interop on, automount off | Rejected | The Windows launchers stay reachable and a Windows program does not need a file under `/mnt` if the Windows PATH or an absolute Windows path is known to the process; interop is the larger door |
+| sshd inside WSL and a Desktop SSH session to it | Not chosen | It would reuse the whole VM contract with the Windows machine as the lab host, but it adds a network service, keys on the Windows client, and the ProxyJump model for no isolation gain; the approver's requirement names the WSL connection |
+| A Hyper-V VM on the Windows machine reached over SSH | Out of scope | That is the existing VM host type with the lab host on the same machine; nothing new for the platform |
+| A dedicated Windows account for the lab | Kept as an option (WD-7) | Strongest on one machine: the owner's own files are not in the account that hosts the lab. Costs a second sign-in and a second Desktop setup |
+| Docker or a dev container inside WSL for the lab | Rejected | A reachable container socket is root-equivalent (LC-2, WT-17) |
+| WSL 1 | Rejected | Not supported by Desktop WSL sessions (WF-2) and has no systemd (WF-36) |
+| The managed file as the deny layer on WSL | Rejected | "User-writable as well" and may be hidden by the Windows chain (WF-12, WF-13, WT-15) |
+| The lab setup builds the distribution (debootstrap, an image build) | Rejected | Needs software installed outside the platform's rules and a build chain nobody reviews; the image comes from Debian through Microsoft's list or a prepared tarball (WD-4) |
+| One playbook with a host-type variable | Not chosen (WD-9) | Guards in every task risk the VM path; two playbooks over shared roles keep it untouched |
+| Windows runner in CI with WSL | Not added | Needs a runner-label policy change and an image with WSL that was not verified; third-party Actions to set it up are not allowed |
+
+## 9. Decisions for the approver
+
+Each row is an open question with options and a recommendation. Nothing is decided until the approver decides it, as a review of the approver account on the design PR (CLAUDE.md, ADR-003 section 4).
+
+| ID | Question | Options | Recommendation |
+|---|---|---|---|
+| WD-1 | How strictly are interop and automount restricted? | (1) both off (`enabled=false`, `appendWindowsPath=false`, `[automount] enabled=false`); (2) interop off, drives mounted read-only; (3) interop and drives allowed | **(1).** Option 2 protects integrity only, since reads run with the owner's rights; option 3 gives the AI user the Windows user's rights and is refused by the contract. If the real check WA-U4 shows that Desktop's WSL session cannot run with interop off, WSL labs are not used (RW-5); the approver decides then, and the design offers no weaker default. v1 supports the single value `none` of `lab_wsl_windows_access` |
+| WD-2 | May the AI user run `wsl.exe`? | (1) No, enforced by interop off and by deny entries; (2) yes | **(1).** With interop off no Windows program runs; the deny entries are a guard. WA-U3 tests the attempts (PATH, absolute path, `/init`) |
+| WD-3 | Who is the lab admin? | (1) The Windows account owner acting as the Linux admin user (and root through `wsl -u root`); (2) another person with their own Windows account; (3) a dedicated Windows account for the lab | **(1).** The owner is root of the lab anyway (WT-1); pretending otherwise adds no protection. The Linux admin user exists to own the clone, run Ansible with sudo, keep the AI user out of sudo, and satisfy LC-3. Option 3 is WD-7 |
+| WD-4 | How is the distribution created? | (A) From Microsoft's online list: `wsl --install -d Debian` (with `--name` where the installed WSL supports it), LC-1 proves Debian 13; (B) `wsl --import` of a prepared, checksummed rootfs tarball that the approver publishes; (C) built by lab setup | **(A)** now. The release of the list's image is not verified (WF-30) and the integrity rests on Debian and Microsoft plus LC-1; a stale image (not 13) is refused, not upgraded in place. (B) is the stronger supply chain and gives named, reproducible distributions, at the cost of a build and a place to publish; it can follow. (C) is rejected |
+| WD-5 | Which Windows versions? | (1) Windows 11 22H2 or later only; (2) Windows 10 22H2 also | **(1).** The `[boot]` section (systemd) is documented for Windows 11 only (WF-23); mirrored mode, firewall, and DNS tunnelling are Windows 11 only (WF-25); Windows 10 left standard support on 2025-10-14 (WF-36). Systemd on Windows 10 is Not verified, and LC-15 needs it |
+| WD-6 | Does the networking mode matter? | (1) NAT only; (2) mirrored allowed; (3) none | **(1).** Mirrored shares the loopback and the LAN identity (WF-34), so Windows services on loopback become reachable; `none` cuts GitHub and Anthropic. `.wslconfig` is global and the owner's (declared, P-4). The Windows host stays reachable in NAT mode (RW-2) |
+| WD-7 | May one Windows account host both an SSH-connected lab (it holds the SSH keys of the VM labs and of the lab admin, RR-P6) and a WSL lab? | (1) Yes, under the conditions P-1 to P-7 and with LW-2, LW-3 checked and WA-U3 passed; (2) only a dedicated Windows account for WSL labs | **(1)** for the approver's own machine, with RW-1 to RW-4 accepted. With interop and automount off the AI user cannot read the Windows SSH keys, so RR-P6 does not worsen; but the isolation is weaker than a VM behind a jump host, and **(2)** is the stronger choice if the Windows account is shared with other work. The approver may choose (2) without changing anything else in the design |
+| WD-8 | Which residual risk is accepted? | Accept RW-1 to RW-8 (section 3.3), accept some, or refuse WSL labs | **Accept RW-1 to RW-8**, with the user-only check WA-U3 as a gate before the first lab is used for real work: RW-3 (the isolation holds as documented) is the one that can be disproved, and then WSL labs stop |
+| WD-9 | One playbook with a variable, or a second playbook? | (1) `ansible/lab-wsl.yml` over shared roles; (2) `lab_host_type` in `lab.yml` | **(1).** The VM path stays unchanged (PA-A16, PA-A29 fixtures untouched) |
+| WD-10 | Is systemd required? | (1) Yes (`[boot] systemd=true`); (2) optional | **(1).** LC-15 cannot be proved without the timers, and the checks read `/run/systemd/system`. Windows 11 only (WD-5) |
+| WD-11 | May a lab be exported or backed up? | (1) Never after the token step; a credential-free base (after lab setup, before the token step) may be exported and deleted after import; (2) never; (3) freely | **(1).** An export is a tarball with T1 and the inference credential on a Windows disk (WT-8). T1 is shared by all labs, so a leaked copy means revoking it everywhere; avoid the copy |
+| WD-12 | How many lab distributions per Windows account? | (1) One at a time; (2) several | **(1).** All WSL 2 distributions of an account share one VM and network (not verified here), so a second lab breaks NA-6 and is a bridge for the first (WT-13). With several, the approver accepts that in writing |
+| WD-13 | Who confirms that Desktop WSL sessions are allowed on the device, and which setting allows them on a managed device? | The approver or the Windows owner, before the first lab | The setting is Not verified (the admin setup page was not fetched). The runbook precondition P-3 asks the owner for yes or no; the approver records the setting name found |
+| WD-14 | Does the platform manage `.wslconfig`? | (1) No: declared conditions only (P-4); (2) a script writes it from Windows | **(1).** It is global (it affects the owner's other distributions) and Windows-side, outside what this repository configures and what `lab-check` can read. Optional hardening (`guiApplications=false`) is listed in the runbook as the owner's choice, with its effect on other distributions |
+| WD-15 | How are the records amended? | (1) A follow-up docs-only design PR after these decisions, with "Amended by" rows; (2) edit the ADRs in this PR; (3) a new ADR for host types | **(1),** the way R-1 and R-2 did it. This PR changes no ADR. Option 3 is cleaner long term but adds a record that restates ADR-012 |
+
+## 10. Still open, and who decides
+
+| Item | Decides |
+|---|---|
+| The CR issue number (the design carries the placeholder 9001); class 3 confirmation | Approver: create the issue and supply `<n>`; the directory, branch, and PR reference are renamed |
+| The decisions WD-1 to WD-15 | Approver, by a review on this PR |
+| Whether Claude Desktop's WSL session needs interop, which Linux user it runs as, whether it needs a login in the distribution, what it installs and from which host (WF-7 to WF-10) | Nobody can decide it from here: the user-only check WA-U4 on a real Windows host records it; the approver decides what follows (WD-1, RW-5) |
+| The setting that allows WSL sessions where a Windows managed settings file exists (WF-5), and the default of `wslInheritsWindowsSettings` (WF-13) | The approver or the Windows administrator; the facts are read from the admin setup page and the settings reference at the implementation PR W3 |
+| Whether the image of Microsoft's list is Debian 13 (WF-30) | WA-U1 shows it; LC-1 refuses otherwise |
+| The effective signs of disabled interop and automount, the mount allowlist of a clean distribution, `chattr +i` on the distribution's file system (section 2.3, last paragraph) | WA-U1, WA-U2, WA-U3; plan PR W5 corrects the checks |
+| Whether to add a Windows runner or a fixture host for CI later | A separate decision of the approver; not in this CR |
+| The Desktop-side records that remain after `wsl --unregister` (trust entries, session history) | The user finds them at WA-U6 and reports yes or no; if any exist, the approver decides whether they are acceptable |
