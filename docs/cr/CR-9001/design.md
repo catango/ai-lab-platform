@@ -178,7 +178,7 @@ The lab check runs inside the distribution and cannot read Windows. These condit
 
 ### 4.4 New items for WSL: LW-1 to LW-12
 
-Proposed as an ADR-012 section "WSL lab contract" (section 7). **Checked** items are read-only checks of the lab check, run as the AI user, and exist only when `host_type=wsl`. For the isolation items a file check and an effective-state check are both required, because lab setup writes the file but only the restart makes it true (WF-24). **Declared** items have no check. What the effective signs are is Not verified for each; the user-only check WA-U1 records the real signs on a clean distribution, and plan PR W5 fixes the checks to them.
+Proposed as an ADR-012 section "WSL lab contract" (section 7). **Checked** items are read-only checks of the lab check, run as the AI user, and exist only when `host_type=wsl`. For the isolation items a file check and an effective-state check are both required, because lab setup writes the file but only the restart makes it true (WF-24). **Declared** items have no check. What the effective signs are is Not verified for each; the user-only check WA-U1 records the real signs on a clean distribution, and plan PR W3 fixes the checks to them.
 
 | ID | Requirement | Check | Mark |
 |---|---|---|---|
@@ -302,7 +302,7 @@ The probe of [new-project.md](../../operations/new-project.md) shows that the us
 
 ## 6. The manual procedure
 
-[wsl-manual-procedure.md](wsl-manual-procedure.md) holds the procedure in full, with the exact PowerShell and bash commands, who does each step, and the result to expect, from the Windows side to teardown. It becomes `docs/operations/wsl-lab.md` in plan PR W3, after the user-only check W4 has shown which commands behave as written; until then every expected result is marked **unrun**.
+[wsl-manual-procedure.md](wsl-manual-procedure.md) holds the procedure in full, with the exact PowerShell and bash commands, who does each step, and the result to expect, from the Windows side to teardown. It becomes `docs/operations/wsl-lab.md` in plan PR W4, after the user-only real check (step U-W of the plan) has shown which commands behave as written; until then every expected result is marked **unrun**.
 
 ## 7. Records amended by proposal
 
@@ -365,8 +365,8 @@ Each row is an open question with options and a recommendation. Nothing is decid
 | The CR issue number (the design carries the placeholder 9001); class 3 confirmation | Approver: create the issue and supply `<n>`; the directory, branch, and PR reference are renamed |
 | The decisions WD-1 to WD-15 | Approver, by a review on this PR |
 | Whether Claude Desktop's WSL session needs interop, which Linux user it runs as, whether it needs a login in the distribution, what it installs and from which host (WF-7 to WF-10) | Nobody can decide it from here: the user-only check WA-U4 on a real Windows host records it; the approver decides what follows (WD-1, RW-5) |
-| The setting that allows WSL sessions where a Windows managed settings file exists (WF-5), and the default of `wslInheritsWindowsSettings` (WF-13) | The approver or the Windows administrator; the facts are read from the admin setup page and the settings reference at the implementation PR W3 |
+| The setting that allows WSL sessions where a Windows managed settings file exists (WF-5), and the default of `wslInheritsWindowsSettings` (WF-13) | The approver or the Windows administrator; the facts are read from the admin setup page and the settings reference at plan PR W4 |
 | Whether the image of Microsoft's list is Debian 13 (WF-30) | WA-U1 shows it; LC-1 refuses otherwise |
-| The effective signs of disabled interop and automount, the mount allowlist of a clean distribution, `chattr +i` on the distribution's file system (section 2.3, last paragraph) | WA-U1, WA-U2, WA-U3; plan PR W5 corrects the checks |
+| The effective signs of disabled interop and automount, the mount allowlist of a clean distribution, `chattr +i` on the distribution's file system (section 2.3, last paragraph) | WA-U1, WA-U2, WA-U3; plan PR W3 corrects the checks |
 | Whether to add a Windows runner or a fixture host for CI later | A separate decision of the approver; not in this CR |
 | The Desktop-side records that remain after `wsl --unregister` (trust entries, session history) | The user finds them at WA-U6 and reports yes or no; if any exist, the approver decides whether they are acceptable |
