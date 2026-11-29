@@ -194,16 +194,15 @@ Create `TE-O` (section 2.1), then:
 operator-run <platform-project> scripts/operator/e2e --cleanup e2e-
 ```
 
-It asks for the owner login and `TE-O`, lists what it would delete (repositories whose name starts with `e2e-`, owned by the test owner, carrying the topic `e2e-throwaway`), and deletes nothing. Read the list; it must hold only repositories you expect. Then:
+It asks for the owner login and `TE-O`, lists what it would delete (repositories whose name starts with `e2e-`, owned by the test owner, carrying the topic `e2e-throwaway`), and deletes nothing. Read the list; it must hold only repositories you expect. Then delete, typing the prefix when asked:
 
 ```bash
-operator-run <platform-project> scripts/operator/e2e --cleanup e2e-
 operator-run <platform-project> scripts/operator/e2e --cleanup e2e- --apply
 ```
 
-(the first line is the dry run again; the second deletes after you type the prefix). A repository that has the prefix but not the topic is **not** deleted: delete it in the browser yourself if it is a run leftover (Settings, Danger Zone, Delete this repository). Then revoke `TE-O` (section 2.6) and repeat section 2.7.
+A repository that has the prefix but not the topic is **not** deleted: delete it in the browser yourself if it is a run leftover (Settings, Danger Zone, Delete this repository). Then revoke `TE-O` (section 2.6) and repeat section 2.7.
 
-**Result:** the dry run of the janitor lists nothing; section 2.7 prints `0`.
+**Result:** a second dry run of the janitor lists nothing; section 2.7 prints `0`.
 
 ### 5.2 A stuck invitation
 
