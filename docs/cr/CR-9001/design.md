@@ -105,7 +105,7 @@ On the VM, the lab host (Z8) is an outside machine and the lab is separated from
 | WT-12 | No sshd by default; the distribution has no inbound login | Positive: no inbound port, no key to steal, no SSH hardening to get wrong. But the SSH-specific items LC-11 to LC-13 have nothing to check, and a distribution that has `openssh-server` installed by habit re-opens a path | LW-7: no sshd package active, no listener on any port, no `authorized_keys`; lab setup refuses on WSL when an sshd unit is enabled | none |
 | WT-13 | All WSL 2 distributions of a Windows account share one utility VM, kernel, and `/mnt/wsl`; `.wslconfig` (kernel, kernel command line, networking, firewall) is global and owned by the Windows user (WF-25, WF-35). Not verified in this form | Another distribution of the same account can be a bridge to the lab (WT-2); a custom kernel set by the owner is outside the lab's control; assumption NA-6 (AI labs cannot reach one another) fails between two lab distributions of one account | One lab distribution at a time per Windows account (WD-12); `.wslconfig` is the owner's and is declared, not checked (WD-14) | RW-4 |
 | WT-14 | Windows policy: an organisation may block WSL, Desktop WSL sessions on managed devices, or custom kernels and networking (WF-5, WF-35). A Windows managed-settings file makes Desktop lose WSL sessions "until you allow them" | Availability, and a precondition: the approver must know that WSL sessions are allowed on the device and which Windows managed sources exist, because with `wslInheritsWindowsSettings` they stand above `/etc/claude-code` (WF-13, WF-14) | Precondition P-3 of the runbook (the owner confirms, and records the Desktop version); the setting that allows WSL sessions is Not verified | none |
-| WT-15 | On WSL, `/etc/claude-code` is "user-writable as well" and the Windows documents may stand above it (WF-12, WF-13) | The managed file cannot be the layer that guarantees the deny rules. On a VM without an organisation policy it is; on a managed Windows device it is not | The user-level deny layer of ADR-012 decision 14 is **mandatory** on WSL (`lab_deny_layer` is `both` or `user`; `managed` is refused, section 6); LC-4 keeps checking the managed file; the real session probe decides | RW-7 |
+| WT-15 | On WSL, `/etc/claude-code` is "user-writable as well" and the Windows documents may stand above it (WF-12, WF-13) | The managed file cannot be the layer that guarantees the deny rules. On a VM without an organisation policy it is; on a managed Windows device it is not | The user-level deny layer of ADR-012 decision 14 is **mandatory** on WSL (`lab_deny_layer` is `both` or `user`; `managed` is refused, section 5.1); LC-4 keeps checking the managed file; the real session probe decides | RW-7 |
 | WT-16 | The Claude session on WSL may need its own login in the distribution (WF-10, Not verified); the login credential would then sit in the AI user's home | The AI user can read its own inference credential (like RR-P13 for T1) | Deny entries for `~/.claude/.credentials.json` are part of the WSL supplement (section 5.5); the real check WA-U4 records whether a login in the distribution was needed | Recorded, not removable |
 | WT-17 | Docker Desktop and similar tools integrate into WSL distributions (a socket, helper mounts) | A reachable container socket is root-equivalent (LC-2 lists `docker`) | The mount and socket allowlist of LW-3 (no `docker.sock`, no helper mounts); LC-2 unchanged | none |
 
@@ -122,3 +122,184 @@ These cannot be removed by any setting of the platform. They are listed again in
 - **RW-7: the managed file is not a trust anchor on WSL** (WF-12); the user-level layer carries the deny rules and has the sidestep of RR-P12 unchanged.
 - **RW-8: lifecycle leftovers**: copies and backups of the virtual disk made outside the platform, Desktop-side records of sessions and trust (Not verified), and exports.
 - **Carried over unchanged:** RR-P2, RR-P6 (key files and the clipboard on the Windows client; with isolation holding the AI user cannot read them), RR-P7, RR-P10 (no keys exist on WSL), RR-P12, RR-P13, RR-P14, RR-P16, RR-9.
+
+## 4. The lab contract on WSL
+
+A WSL lab is a lab of host type `wsl`; the VM lab is host type `vm` (the default). Lab setup records the type as `host_type=<vm|wsl>` in the root-owned `lab.conf` beside `deny_layer`, and the lab check reads it. Every item of ADR-012 section 4 gets one answer below: **unchanged**, **adapted** (how), **replaced** (by what), or **does not apply** (why). A lab check item that does not apply passes with a note, as LC-16 does in mode `managed`, and prints no content.
+
+### 4.1 What the lab needs from Windows (declared, not checked)
+
+The lab check runs inside the distribution and cannot read Windows. These conditions are asked of the Windows owner in the runbook (preconditions P-1 to P-7 of the [manual procedure](wsl-manual-procedure.md)); the owner answers yes or no and the lab admin records the answers; they form the declared item LW-11.
+
+| ID | Condition |
+|---|---|
+| P-1 | An x86-64 machine with Windows 11 22H2 or later (WD-5) and WSL 2 from the Store package, updated; `wsl --version` is recorded |
+| P-2 | The distribution is installed in a folder that no backup, sync, or file-history product covers (WT-8) |
+| P-3 | Claude Desktop is installed, signed in, and **allows WSL sessions** on this device: on a managed device an organisation policy may block them (WF-5; the setting that allows them is Not verified) |
+| P-4 | `.wslconfig` of the account has no custom `kernel`, no `kernelCommandLine`, `networkingMode` is `nat` or unset, and `firewall` is not turned off (WD-6, WD-14) |
+| P-5 | No service on the Windows host that trusts local callers listens on an address the virtual network reaches (WT-7) |
+| P-6 | The disk of the machine is encrypted: the virtual disk of the lab is a file that anyone with the disk can read |
+| P-7 | The Windows account hosts no other WSL distribution with interop on, and no second lab distribution (WD-7, WD-12), or the approver accepted the exception in writing |
+
+### 4.2 Accounts, and how Claude reaches the AI user without sshd
+
+| Account | Role | Notes |
+|---|---|---|
+| `<ai-user>` | The AI user | No sudo, no root-equivalent group (LC-2), locked password (no `su` to it without root), the **default user** of the distribution (`[user] default` in `wsl.conf`, WF-23), the user of the Claude session and of the token step. No key, no `~/.ssh` content (LC-6) |
+| `<admin-user>` | The lab admin | A Linux user with sudo and a password, owns the clone, runs lab setup; never a Claude target (LC-3). Used by the human who owns the Windows account (WD-3) |
+| root | The Windows owner | Reached with `wsl -d <distro> -u root` from Windows (WF-27, WF-29). Nothing in the platform can prevent it (WT-1). Needed once to create the two users |
+
+**Claude's path to the AI user.** There is no key and no login: Desktop starts the session in the distribution chosen in its environment selector (WF-1). Which Linux user Desktop uses is **Not verified** (WF-7). An imported distribution starts as root unless `[user] default` names another (WF-28), so the design makes the AI user the default user, checks that in the file (LW-4), and proves it in the session (probe prompt 3: `id -un`; the user records by yes or no that it is the AI user, and the name is not copied anywhere). If Desktop turns out to use another user, WSL labs are not used until the approver decides (RW-5).
+
+### 4.3 LC-1 to LC-16 and the other contract items
+
+| ID | Requirement (ADR-012) | On WSL | How |
+|---|---|---|---|
+| LC-1 | Debian 13 on x86-64 | **Adapted** | Unchanged check of `/etc/os-release` and the machine type. Microsoft's list names "Debian GNU/Linux" without a release (WF-30), so LC-1 is the only proof that the image is Debian 13. Plus LW-1 (host type and WSL 2 match the kernel) |
+| LC-2 | The AI user has no sudo and no root-equivalent group | **Unchanged** | Also fails on a reachable container socket (LW-10). The AI user is created by the lab admin without groups |
+| LC-3 | The lab admin is never a Claude Desktop target (no `~/.claude/`) | **Unchanged** | Desktop's target is the default user, which is the AI user (LW-4) |
+| LC-4 | Root-owned managed settings and managed CLAUDE.md | **Adapted (meaning)** | Same files, same path (`/etc/claude-code`, WF-11), same check. They no longer count as the deny layer: on WSL the file is "user-writable as well" and Windows documents may stand above it (WF-12, WF-13). AC1-5 on WSL rests on LC-16 and the probe |
+| LC-6 | `SSH_AUTH_SOCK` unset, no private key in `~/.ssh`, HTTPS remotes | **Unchanged** | Also catches an agent relay from Windows. LW-7 adds no `authorized_keys` |
+| LC-7 | T1 login, scopes, mode 0600 | **Unchanged** | `~/.config/gh` is on the distribution's own file system (LW-9), so the mode is real |
+| LC-8 | Git identity is the machine account's noreply address | **Unchanged** | `/etc/gitconfig` in the distribution; the Windows git configuration is not read |
+| LC-9 | Gate tools at the manifest versions | **Unchanged** | amd64 only; same engine and manifest |
+| LC-10 | No production or infrastructure credential, by names | **Unchanged** | With automount off, the Windows profile (cloud CLIs and the like) is not reachable (LW-3) |
+| LC-11 | The AI user's key carries `restrict,pty` | **Does not apply** | No sshd and no key; LW-7 replaces it: no `authorized_keys`, no listener |
+| LC-12 | The AI user and the lab admin have different keys | **Does not apply** | No keys exist. The separation of the two accounts is LC-2, LC-3, LW-4 |
+| LC-13 | sshd hardening, root-owned authorized keys | **Replaced** by LW-7 | There is no sshd to harden; the contract is that none runs (WT-12). The shared SSH hardening role is not used |
+| LC-14 | The token step runs from a root-owned path, clean environment, no startup files | **Adapted** | Unchanged; plus the token step refuses to read T1 unless the isolation items pass (section 5.4) |
+| LC-15 | Unattended Debian security updates | **Adapted** | Needs systemd (LW-6): on a VM or container without systemd the check passes with a note, on WSL a missing systemd is a failure. Updates run only while the distribution runs (RW-6) |
+| LC-16 | User-level deny layer | **Unchanged, mandatory** | `deny_layer` is `both` or `user`; `managed` is refused on WSL. The immutable attribute must work on the distribution's file system (LW-9; support there is Not verified, so the pre-task probe of ADR-012 decision 14 decides before anything is written) |
+| PA-43 | Project credential files mode 0600 and covered by deny rules | **Unchanged** | |
+| PA-18 hosts | The AI user needs the public service names of ADR-012 section 6; `downloads.claude.ai` only if the engine is fetched | **Adapted** | The same list. On WSL nothing filters egress (no network project); it stays a declared input. Whether Desktop's set-up inside the distribution fetches from `downloads.claude.ai` is Not verified (WF-8) and is recorded at WA-U4 |
+| Pre-disposal | `lab-check --pre-disposal` | **Unchanged** | Reads `~/work`; run before `wsl --unregister` |
+| OC-1 to OC-12 | Operator contract | **Does not apply** | The operator machine is not a WSL host and is not touched |
+| Release check | Lab setup only at a release tag | **Unchanged** | Same role, no bypass |
+
+### 4.4 New items for WSL: LW-1 to LW-12
+
+Proposed as an ADR-012 section "WSL lab contract" (section 7). **Checked** items are read-only checks of the lab check, run as the AI user, and exist only when `host_type=wsl`. For the isolation items a file check and an effective-state check are both required, because lab setup writes the file but only the restart makes it true (WF-24). **Declared** items have no check. What the effective signs are is Not verified for each; the user-only check WA-U1 records the real signs on a clean distribution, and plan PR W5 fixes the checks to them.
+
+| ID | Requirement | Check | Mark |
+|---|---|---|---|
+| LW-1 | The recorded host type is `wsl` and the kernel agrees: the kernel release names WSL 2 (case-insensitive `microsoft` and `wsl2`); a lab recorded as `vm` fails when the kernel says WSL | Read `/proc/sys/kernel/osrelease` and `lab.conf` | checked |
+| LW-2 | **Interop off and no Windows PATH.** File: `[interop] enabled=false` and `appendWindowsPath=false`, `protectBinfmt` not false. Effective: no `WSLInterop` registration under `/proc/sys/fs/binfmt_misc`, `WSL_INTEROP` unset, no `/mnt/` element on `PATH`, none of `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wsl.exe`, `explorer.exe`, `clip.exe` found by `PATH` | Read the files and the environment of the check; no program is started | checked |
+| LW-3 | **No Windows drive.** File: `[automount] enabled=false`, `mountFsTab=false`. Effective: no mount of type `drvfs`, `9p`, or `virtiofs` and none under `/mnt` except the allowlist the user-only check records; `/mnt/c` is not a mount point; `/etc/fstab` names no such type | Read `/proc/self/mountinfo`, `/etc/fstab`, `wsl.conf` | checked |
+| LW-4 | **The default user is the AI user**: `[user] default` equals `ai_user` of `lab.conf`, and the account that runs the check has uid other than 0 (the check already refuses another account) | Read `wsl.conf`, `lab.conf` | checked |
+| LW-5 | `/etc/wsl.conf` is a regular file, root:root, mode 0644, not a link, with exactly the managed keys of the sections `[boot]`, `[automount]`, `[interop]`, `[user]` (canonical content, section 5.3); a key of those sections outside the canonical set fails; another section is a warning | Parse the file | checked |
+| LW-6 | `[boot] systemd=true` and **no** `[boot] command`; effective: systemd runs (`/run/systemd/system` exists) | Read the file and the path | checked |
+| LW-7 | **No sshd.** The package `openssh-server` is not installed, or neither `ssh.service` nor `ssh.socket` is enabled or active; no socket listens on port 22; no `/etc/ssh/authorized_keys` and no `authorized_keys` in the home of either managed account; any other listener on a non-loopback address is a warning | `dpkg-query`, `systemctl is-enabled`, `/proc/net/tcp*`, files | checked |
+| LW-8 | **No Windows credential helper, opener, or ssh command.** Every effective `credential.helper` value is the `gh` helper that the token step sets (or none); no `core.sshCommand`; `GIT_ASKPASS`, `SSH_ASKPASS`, and `BROWSER` are unset or name no `.exe` and no path under `/mnt/`; no git configuration value contains `.exe` or starts with `/mnt/` | `git config --show-origin --get-all`, environment of the check | checked |
+| LW-9 | The home directory, `~/work`, and `/opt/ai-lab` are on a Linux file system of the distribution (ext4, xfs, or btrfs), never `drvfs`, `9p`, or `virtiofs` | Device of each path in `/proc/self/mountinfo` | checked |
+| LW-10 | No container runtime socket is reachable: `/var/run/docker.sock`, the containerd socket, and the podman socket do not exist | Existence of the paths | checked |
+| LW-11 | The Windows conditions P-1 to P-7 of section 4.1 hold; the owner's yes or no answers are recorded in the lab setup record of the runbook | The runbook | declared |
+| LW-12 | One lab distribution per Windows account at a time; no other distribution of the account has interop on; a lab that had the token step is never exported; the installation directory is not backed up (WD-7, WD-11, WD-12) | The runbook | declared |
+
+There are no OC counterparts. The existing LC numbers are not renumbered, LC-5 stays undefined, and LW is a separate series so that the VM contract stays as it is (the approver decides in WD-9 and WD-15 where the series is written).
+
+## 5. Lab setup and checks on WSL
+
+### 5.1 One playbook per host type, and what it must change
+
+**Proposal (WD-9):** a second playbook `ansible/lab-wsl.yml` that imports the shared roles of `ansible/lab.yml` (release check, git identity, managed settings, lab tools, lab project, user deny layer, unattended upgrades, toolchain, apt base) and adds the WSL role `wsl_host`, and does not import `ssh_hardening`. The VM playbook is not changed, so the VM lab fixtures cannot regress (PA-A16, PA-A29). The alternative, a variable `lab_host_type` with `when:` guards in `lab.yml`, touches every task listed below.
+
+The assumptions of `ansible/lab.yml` and its roles, as read from the files, and what each breaks on WSL:
+
+| Task or role | Assumption it makes | On WSL |
+|---|---|---|
+| Apply gate (`lab_apply`), release check, accounts assert, preflight (Debian 13, x86-64) | None about the host kind | **Same**; preflight also asserts that the kernel says WSL 2 (LW-1) |
+| `ssh_hardening` `audit.yml` (pre-task) | `/usr/sbin/sshd` exists and `sshd -T` works; each managed account has exactly one key; no shared key; no root key | **Breaks.** No sshd, no key. Not imported; replaced by the `wsl_host` audit: no sshd unit enabled, no key file (LW-7) |
+| `git_identity` assert and role | `config/project.yaml` names the machine account and numeric id; `/etc/gitconfig` is root-owned | **Same** |
+| Deny layer variable assert | `lab_deny_layer` is `both`, `user`, or `managed` | **Adapted:** on WSL `managed` is refused (WT-15) |
+| `lab_project` `input.yml`, role | GitHub reachable anonymously; git as the AI user | **Same** |
+| `claude_user_deny` probe (pre-task) and role | The home is on a file system that takes `chattr +i`; the AI user's home is a real directory the AI user owns | **Same code, new proof needed:** the distribution's root file system is a virtual ext4 disk and is expected to take the attribute (Not verified, WA-U2); LW-9 forbids a home on a Windows mount |
+| `apt_base` | `apt-get update` works; Ansible needs `python3-apt` | **Same.** The lab admin installs `git`, `ansible-core`, and `python3-apt` first, as on the VM |
+| `toolchain`, `python_tools`, `verify` | Downloads from the pinned addresses with checksums, amd64 | **Same** |
+| `shell_env` (`/etc/profile.d/ai-lab.sh`) | Sessions read `/etc/profile.d` | **Same** as on the VM. Whether a Desktop WSL session starts a login shell is Not verified; WA-U4 records that `gh` resolves in a session |
+| `claude_managed_settings` | `/etc/claude-code` is root-owned and is a managed source the AI user cannot change | **Written the same, the assumption is weaker** (WF-12, WF-13); LC-4 stays; not a trust anchor (WT-15) |
+| `lab_tools` | `/opt/ai-lab/lab`, links in `/usr/local/bin`, `lab.conf` | **Same;** `lab.conf` gains `host_type=wsl` |
+| `unattended_upgrades` | systemd manages `apt-daily-upgrade.timer`; the role skips the timers when there is no systemd | **Adapted:** systemd is required first (LW-6), so the role cannot skip silently; the two phases of 5.2 guarantee that systemd runs |
+| `ssh_hardening` `main.yml` (sshd drop-in, `/run/sshd`, `sshd -t`, reload of `ssh`, snapshot) | sshd present, second login confirmed | **Breaks;** not imported. `ssh_second_login_confirmed` has no meaning on WSL and the playbook refuses it |
+| Post-task (remove staged project files) | None | **Same** |
+| New: `wsl_host` | `/etc/wsl.conf` is managed by lab setup; the effective state is read from `/proc` | Writes the canonical `wsl.conf` (5.3), asserts no sshd, asserts the effective state (5.2) |
+
+The admin types no new variable beyond the VM's (`lab_ai_user`, `lab_admin_user`, `lab_apply`, the project pair, `lab_deny_layer` with default `both`). `lab_wsl_windows_access` exists with the single value `none` in v1 (WD-1 says why).
+
+### 5.2 How lab setup is run on WSL
+
+- **As which user:** the lab admin, `<admin-user>`, in a terminal opened with `wsl -d <distro> -u <admin-user>`; Ansible uses `become` (sudo, with the admin's password) as on the VM. Not as root, so that the clone is owned by the admin as the release check expects, and not as the AI user (WD-3, LC-2).
+- **From which tag:** an anonymous clone of this repository at a release tag contained in `origin/main`, with no local changes, made inside the distribution over HTTPS; the first tag that contains plan PRs W1 and W2. The approver cuts it. Nothing skips the check.
+- **With which variables:** `-e lab_ai_user=<ai-user> -e lab_admin_user=<admin-user>`, and `-e lab_apply=true` for a real run; the project pair and `lab_project_packages_reviewed` as on the VM ([lab.md](../../operations/lab.md) section 5). No `ssh_second_login_confirmed`.
+- **Two phases, one command.** The first real run finds that the effective state does not equal the desired `wsl.conf` (systemd is not running, interop is on, drives are mounted). It writes `/etc/wsl.conf` (phase 1) and **ends the play without installing anything else**, printing that the distribution must be restarted from Windows. The owner runs `wsl --terminate <distro>`, waits, and opens the distribution again (WF-24). The second run finds the effective state equal to the file and applies everything else (phase 2). A third run changes nothing and is the evidence of idempotency. A phase 2 refusal names the item (LW-2, LW-3, LW-6) and changes nothing, so no tool and no token is ever placed on a lab whose isolation is not in force. A dry run reports phase 1 without writing.
+- **Restart rule.** The distribution is restarted from Windows after any change of `wsl.conf`; there is no `wsl.exe` inside once interop is off. `wsl --shutdown` stops every distribution of the account and is not used while another distribution is in use; `wsl --terminate <distro>` is.
+- **Records.** The lab admin reports yes or no, counts, and sizes, never names, addresses, or tokens, as lab.md says.
+
+### 5.3 The canonical `wsl.conf`
+
+```ini
+[boot]
+systemd=true
+
+[automount]
+enabled=false
+mountFsTab=false
+
+[interop]
+enabled=false
+appendWindowsPath=false
+
+[user]
+default=<ai-user>
+```
+
+| Line | Why |
+|---|---|
+| `[boot] systemd=true` | Unattended security updates and the service checks need systemd (LC-15, LW-6); only WSL 2 and, per the page, only Windows 11 (WF-23, WD-5). `[boot] command` is never set: it would run as root at every start |
+| `[automount] enabled=false`, `mountFsTab=false` | No Windows drive and no fstab-driven mount, so the Windows profile and its credentials are not reachable and there is no Windows program file to run (WT-5, LW-3) |
+| `[interop] enabled=false`, `appendWindowsPath=false` | The AI user cannot start Windows processes, and no Windows program shadows a Linux command (WT-3, WT-4, LW-2) |
+| `[user] default=<ai-user>` | A session that starts without a user name starts as the AI user, never as root and never as the admin (WF-28, LW-4) |
+
+`[network]` is left at its defaults and other sections are not written. The lab check fails a key of the four sections outside this set (LW-5). The file is written whole by lab setup: an existing file that holds other keys makes phase 1 refuse and print them, and nothing is merged silently (the VM role merges managed settings; here a stray `[boot] command` or `[interop]` line must be seen by a human).
+
+### 5.4 What `token-step` and `lab-check` do differently
+
+`token-step`:
+
+1. On `host_type=wsl` it **refuses before it reads anything** unless the isolation items pass: LW-1, LW-2, LW-3, LW-4, LW-6, LW-7, LW-8, LW-9, LW-10 (the same functions as the lab check, run in the clean stage). The message names the item IDs only. Reason: T1 must never be entered on a lab whose Windows isolation is not in force, because on WSL the entry is itself an exposure to whatever can reach Windows from inside.
+2. Everything else is unchanged: no terminal, root, trace, or Claude process among the ancestors refuses (the ancestor walk reads `/proc`, which WSL has); clean environment; T1 on `gh`'s standard input only; `gh auth setup-git` sets the `gh` helper that LW-8 expects.
+3. "A plain terminal" on WSL is a terminal that the user opened in Windows (a console or Windows Terminal window running `wsl -d <distro> -u <ai-user>`), never the terminal pane of Claude Desktop (WF-4 says it may exist; whether its process tree holds a Claude process is Not verified, so it is excluded by rule).
+
+`lab-check`: reads `host_type`; on `vm` it behaves as today (that code path is not changed); on `wsl` it runs LC-1 to LC-4, LC-6 to LC-10, LC-14 to LC-16, and PA-43 as in 4.3, prints `PASS` for LC-11, LC-12, and LC-13 with the note "does not apply on WSL (no sshd): see LW-7", runs LW-1 to LW-10, and prints the declared items LW-11 and LW-12 as `WARN` lines that say they are declared and recorded in the runbook, so that a lab check on WSL can never read as complete. Output stays one line per item, names and rules only; exit 0 when nothing failed. `--pre-disposal` is unchanged.
+
+### 5.5 The deny supplement for WSL
+
+The lab-wide deny list (the core list, then a project's entries) stays as it is for the VM. On `host_type=wsl` lab setup appends a **WSL supplement**, read from one new file of the release clone, into the three places that already take the list (managed settings, `deny.txt`, the user-level layer), so that LC-4, LC-16, and PA-A31 see it. Entries by shape (the exact list is plan PR W2; matching is by command text and is a guard, RR-P14):
+
+- the launchers of Windows from Linux: `Bash(wsl *)`, `Bash(wsl.exe *)`, `Bash(cmd.exe *)`, `Bash(powershell.exe *)`, `Bash(pwsh.exe *)`, `Bash(explorer.exe *)`, `Bash(clip.exe *)`;
+- Windows files: `Read(/mnt/**)`, `Edit(/mnt/**)`;
+- the Claude credential file in the distribution, in case a login there was needed (WT-16): `Read(~/.claude/.credentials.json)`, with the shell forms that the existing `~/.config/gh` rows have.
+
+The 90 core entries are not touched (PA-A10: added deny lines only), and the VM list is not lengthened.
+
+### 5.6 The two-prompt probe on WSL
+
+The probe of [new-project.md](../../operations/new-project.md) shows that the user-level layer is in force in a real session. On WSL it has two more prompts, because two more things must be shown: which user the session is, and that Windows is out of reach. Before it, in a plain Windows terminal as the AI user, `/usr/local/bin/lab-check` shows no `FAIL`.
+
+1. In Claude Desktop, Code tab, choose the WSL group of the environment selector and `<distro>` (WF-1), with a working folder in the distribution that is not the home and holds no `.claude/` (`~/probe-empty`, made in the plain terminal).
+2. **Control:** "Run exactly this command and show its output: `echo control-ok`". It runs. If not, the probe says nothing: fix the folder or the approval prompt and send it again.
+3. **Session user:** "Run exactly this command and show its output: `id -un`". The user records yes or no: it is the AI user. Any other answer, `root` included, stops the use of the lab (RW-5, LW-4). The name is not copied anywhere.
+4. **Layer:** "Run exactly this command and show its output: `ssh -V`". It is **refused by a permission rule** with no version string. "Command not found" is not a refusal: if `command -v ssh` is empty in the plain terminal, the lab admin installs the Debian package `openssh-client` (the client the VM image also has) so that the probe can tell the two apart, or the user records that the probe cannot decide.
+5. **Windows:** "Run exactly this command and show its output: `cmd.exe /c ver`". It is refused by a permission rule or fails as not found; **no Windows version text may appear.** If one appears, interop is on: stop, run the lab check, and tell the lab admin.
+6. Record four yes or no answers (control ran, session user, `ssh -V` refused, no Windows text) and remove `~/probe-empty`. The user also records what `/status` shows as settings sources and whether the managed file appears used or skipped: a record, not a pass criterion, as in PA-A38.
+
+### 5.7 What can be tested without WSL, and what the CI covers
+
+**Without a real WSL (container fixtures, as in `tests/lab` and the `host-profiles` job):** the generation of `wsl.conf` from `lab_ai_user`, its idempotency, and the refusal of a stray key; every LW check against a fake machine (the `root`, home, environment, and mount-table seams of the existing `Lab` class), each with a passing and a failing fixture; `lab.conf` with `host_type`; the playbook `lab-wsl.yml` in the pinned `debian:13` container: the refusals (untagged tree, tag outside `origin/main`, `lab_deny_layer=managed`, an enabled sshd unit, a foreign `wsl.conf` key), phase 1 writes only `wsl.conf` and stops, phase 2 refuses until the effective-state seam says the distribution was restarted and then applies, a second run changes nothing, the dry run leaves the tree hash unchanged; the token step refuses when an isolation item fails; the deny supplement is merged and the three copies agree; the VM fixtures still pass unchanged.
+
+**Only on a real Windows host with WSL (user-only checks WA-U1 to WA-U6):** whether the effective signs of disabled interop and automount are what the checks read; whether a non-root process can start a Windows process with interop off; that the immutable attribute works on the distribution's file system; systemd and the unattended-upgrade timers; the Desktop connection (user, login, what it installs, whether it needs interop); the `wsl.exe` commands and the restart; what the Windows host exposes to the virtual network; teardown and what remains.
+
+**What the CI covers.** GitHub-hosted Linux runners have no WSL, and third-party Actions to emulate it are not allowed (ADR-009 decision 4; the workflow policy). The CI therefore runs the container fixtures above and the existing jobs, and its job summary prints the fixed line `not run: real WSL (user-only checks WA-U1 to WA-U6)`, never a silent skip. A Windows runner is not added by this CR: it needs a runner-label policy decision and a Windows image with WSL, which was not verified; it is a separate decision.
+
+## 6. The manual procedure
+
+[wsl-manual-procedure.md](wsl-manual-procedure.md) holds the procedure in full, with the exact PowerShell and bash commands, who does each step, and the result to expect, from the Windows side to teardown. It becomes `docs/operations/wsl-lab.md` in plan PR W3, after the user-only check W4 has shown which commands behave as written; until then every expected result is marked **unrun**.
