@@ -64,7 +64,7 @@ Each run takes about an hour, most of it waiting for the checks of the generated
 
 ### 2.1 Create the three tokens (approver, browser, one per account)
 
-Create each token while logged in as the account it belongs to. Names carry the date, for example `e2e-owner-<date>`. Do not copy a token anywhere except the prompt of the script. Close the page after copying.
+Create each token while logged in as the account it belongs to. (If the approver keeps the tokens in a secret store, design Q28, put each one there instead of pasting it at the prompt, and keep the shortest expiry that covers the runs it serves; the store itself is outside this procedure.) Names carry the date, for example `e2e-owner-<date>`. Do not copy a token anywhere except the prompt of the script. Close the page after copying.
 
 | Token | Page | Fields |
 |---|---|---|
