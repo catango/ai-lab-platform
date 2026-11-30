@@ -164,14 +164,14 @@ curl -fsS "https://api.github.com/users/<test-owner>/repos?per_page=100" | pytho
 The script has already written the **record** (`record.md` in the run's directory, also printed at the end; design 15.8, Q40). If you need it again, `operator-run <platform-project> scripts/operator/e2e --record --last` prints it with no token and no network call. It holds counts, yes or no, the platform release tag, two commit SHAs, the date, the duration, and assertion IDs. It does not hold a login, an id, a token, an address, or any free text.
 
 1. Read it. If the summary says `record withheld` instead, the script found something that must not leave the machine: do not post anything, and tell Claude Code in words (no value).
-2. Post it yourself, from your own workstation and account, as a comment on the issue or PR that records the run: paste it in the browser as a code block, or save it as a file on your workstation and run the command below. The script never posts, and the operator machine holds no credential for this repository.
+2. Post it yourself, from your own workstation and account, as a comment on the CR issue (#39), where the approver decided it goes: paste it in the browser as a code block, or save it as a file on your workstation and run the command below. The script never posts, and the operator machine holds no credential for this repository.
 3. Keep `report.json` on the machine: the record's last line is its hash.
 
 ```bash
-gh issue comment <issue-number> --repo <owner>/<repo> --body-file <record-file>
+gh issue comment 39 --repo <owner>/<repo> --body-file <record-file>
 ```
 
-**Result:** the issue or PR has the record, and it holds no login, id, token, or raw output.
+**Result:** issue #39 has the record, and it holds no login, id, token, or raw output.
 
 ## 3. Periodic
 
