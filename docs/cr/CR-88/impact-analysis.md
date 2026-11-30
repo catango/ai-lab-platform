@@ -43,7 +43,7 @@ Later, in the implementation PRs of the [plan](implementation-plan.md): the lab 
 
 - Created the CR issue (#88) and confirmed class 3 on 2026-11-30.
 - Posted the decisions WD-1 to WD-15 as a review on the design PR (2026-11-30; design section 9.1). The most consequential: WD-1 (interop and automount off, plus the handler-disable unit), WD-7 (one Windows account for both a VM-lab client and a WSL lab; a dedicated account is not possible, so the exposures are named), WD-8 (the eight residual risks, on conditions).
-- WSL is approved by the corporate-policy check (statement of 2026-11-30); `openssh-server` was installed manually and is not part of the image; a hardened `.wslconfig` is deployed in the Windows user folder. Still to do: confirm whether `[automount] ldconfig` is an image default, and run the root test of the handler disable before W2.
+- WSL is approved by the corporate-policy check (statement of 2026-11-30); `openssh-server` was installed manually and is not part of the image; a hardened `.wslconfig` is deployed in the Windows user folder (its content is recorded in design P-4). A fresh Microsoft image ships `wsl.conf` with `[boot] systemd` only (statement of 2026-11-30). Still to do: run the root test of the handler disable before W2.
 - Confirms that Desktop allows WSL sessions on the device and which setting does (WD-13).
 - After W2, cuts a release tag; runs or has the user run the real check U-W on a Windows 11 host; decides what follows a failed WA-U3 or a Desktop that needs interop.
 - Reviews and merges W0 to W4; closes the CR.
