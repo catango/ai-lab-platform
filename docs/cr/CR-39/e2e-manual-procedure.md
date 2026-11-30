@@ -23,7 +23,7 @@
 
 ## 0. Precondition: GitHub's terms (approver, once)
 
-Read GitHub's current terms of service on additional accounts and on machine accounts. Three more free accounts for one person may be disallowed (design Q26).
+Read GitHub's current terms of service on additional accounts and on machine accounts. Three more free accounts for one person may be disallowed (design Q26). Checked on 2026-11-30: no problem.
 
 - **Result if allowed:** go on to section 1. Record "terms checked: yes" with the date in the PR that records the first run.
 - **Result if not allowed:** stop. Do not create the accounts. Tell Claude Code. The manual run of design section 12 (b) stays, or the approver asks for a design with fewer accounts or an organisation. Nothing else in this procedure applies.
@@ -247,13 +247,13 @@ Stop. Do not create a replacement without repeating section 0. Tell Claude Code.
 
 Status: proposed with design section 16 and **not implemented**. The names of the entry points, the file formats, and the paths below are placeholders that implementation PRs 15 to 18 fix. Every step here is done by the approver, the lab admin, or the operator admin, on test machines only. Claude Code does none of it, does not use the access that is provided, and never sees a key, a host name, or the targets file.
 
-**Do not start before** Q32 to Q39 are decided (design section 13): they decide whether the controller exists, whether the admin-run facts are allowed on the test operator machine, whether the token step is driven, the reset level, and the WSL channel.
+**Do not start before** Q32 to Q39 are decided (design section 13): they decide whether the controller exists, whether the admin-run facts are allowed on the test operator machine, whether the token step is driven, the reset level (R1 only), and where the WSL leg starts (the AI workstation).
 
 ### 6.1 Provide the test instances (approver)
 
 1. Provide a test **lab**, a test **operator machine**, and, when CR-88 is merged, a test **WSL**. Build each with the current profile at a release tag of this repository, exactly as a production machine is built (ADR-012 sections 4 and 5). Use no host, account, or key of a production machine.
 2. Provide a **controller**: a Debian 13 x86-64 machine that is none of the instances and is used for tests only.
-3. Decide how you reset an instance (design 16.4, level R2): a snapshot restore, a rebuild from the profiles, or `wsl --export` and `--import`. Tell Claude Code which, and the interval (Q35).
+3. There is no reset tool (Q35): the scripts roll back what they changed (design 16.4, level R1). If a reset leaves a difference, rebuild that instance by hand from the profile.
 
 ### 6.2 The marker (the admin of each instance, once)
 
@@ -301,11 +301,11 @@ lab_admin = { name = "<account>", key = "<path-to-test-key>" }
 |---|---|
 | A target is refused (marker missing, role or ID differs) | Stop. Check that the alias points at the instance you meant. Do not create or edit a marker to make the run pass unless you built that instance as a test instance and the ID is yours |
 | The targets file is refused | Move it out of the work tree and set the mode to 0600 |
-| A reset did not finish (the ledger is open, a new run is refused) | Run `--reset <run-id>` (dry run first, then `--apply`). If it still shows a difference, rebuild or restore the instance (R2) |
+| A reset did not finish (the ledger is open, a new run is refused) | Run `--reset <run-id>` (dry run first, then `--apply`). If it still shows a difference, rebuild the instance by hand from the profile |
 | A run was killed | As above, and run section 5.1 for the GitHub side |
 | A test key may have leaked | The instance's admin removes the public key from the instance; create a new key pair (6.3); revoke the passphrase's reuse elsewhere |
 | The controller is lost or replaced | Rebuild it, create new test keys, remove the old public keys from the instances, rewrite the targets file |
-| WSL is refused or cannot be reached | The `wsl` assertions are `skip` with the reason `pending CR-88` until CR-88 is merged and the channel exists (Q37) |
+| WSL is refused or cannot be reached | The `wsl` assertions are `skip` with the reason `pending CR-88` until CR-88 is merged. The WSL leg is started on the AI workstation by the approver (Q37), not by the controller |
 
 ### 6.8 Never
 

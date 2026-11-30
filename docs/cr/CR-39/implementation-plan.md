@@ -4,9 +4,9 @@ Starts only after the design PR is merged (ADR-003 section 4) **and** the entry 
 
 **Outside CR-39:** this platform's preset is a change PR in `ai-lab-infrastructure` (identities, `deny.platform.txt`, `docs/PLATFORM.md`, architectures and runner labels, post-init actions, the RR-10 note), together with the check that the core deny list plus the platform list equals ADR-001 section 5, and the follow-through of this repository to ADR-003 as amended (`approver_id`, `design_repos`, `operator_paths`, qualified PC-3 references, the new PR types). Claude Code proposes it; the approver decides the form. It is a prerequisite of the real run in PR 9.
 
-**Amendment of 2026-11-29 (Q21, Q22).** Section 5 adds PRs 10 to 14 for the automated end-to-end run with test accounts (design section 15). They start when the amending design PR is merged and the terms check (Q26) is done. Q23 to Q27 are decided as recommended (2026-11-30), so the manual real run in the row "After PR 9" of section 3 is superseded by section 5 once T-36 and the three manual checks are done; until then it stands.
+**Amendment of 2026-11-29 (Q21, Q22).** Section 5 adds PRs 10 to 14 for the automated end-to-end run with test accounts (design section 15). They start when the amending design PR is merged and Q23 to Q27 are decided as recommended (2026-11-30), so the manual real run in the row "After PR 9" of section 3 is superseded by section 5 once T-36 and the three manual checks are done; until then it stands.
 
-**Amendment of 2026-11-30 (Q29 to Q31).** Section 5 adds PRs 15 to 19 for the machine side of the automation: acceptance suites, provisioning and reset, admin-run facts, validation of the GitHub test accounts, and WSL (design section 16). Q32 to Q39 are decided as recommended (2026-11-30); PRs 15 to 18 start when the amending design PR is merged and the reset tools are named (Q35); PR 19 waits for CR-88 and for the WSL access (Q37). No ADR is amended by these rows; where the requirement meets an accepted record (ADR-011 decision 12, ADR-012 OC-1 and OC-9), the rows apply only to marked test instances.
+**Amendment of 2026-11-30 (Q29 to Q31).** Section 5 adds PRs 15 to 19 for the machine side of the automation: acceptance suites, provisioning and reset, admin-run facts, validation of the GitHub test accounts, and WSL (design section 16). Q32 to Q39 are decided as recommended (2026-11-30); PRs 15 to 18 start when the amending design PR is merged; PR 19 waits for CR-88. No ADR is amended by these rows; where the requirement meets an accepted record (ADR-011 decision 12, ADR-012 OC-1 and OC-9), the rows apply only to marked test instances.
 
 ## 1. The PRs
 
@@ -54,7 +54,7 @@ Starts only after the design PR is merged (ADR-003 section 4) **and** the entry 
 
 ## 5. The automated end-to-end run (PRs 10 to 19; Q21, Q22, Q29 to Q31)
 
-Starts when the amending design PR is merged and the terms check (Q26) is done; Q23 to Q27 are decided as recommended (Q23 option C). Branches `impl/CR-39-e2e-<slug>`. Each PR declares `Implements: <owner>/ai-lab-platform#39` and `Design: <owner>/ai-lab-platform#<the amending design PR>` (qualified references; `<owner>` is the owner of the platform repository), and each is mergeable on its own. PRs in this repository change paths under `operator_paths`, so each carries the PC-8 section "Operator script review". The order is a proposal.
+Starts when the amending design PR is merged; the terms check (Q26) found no problem; Q23 to Q27 are decided as recommended (Q23 option C). Branches `impl/CR-39-e2e-<slug>`. Each PR declares `Implements: <owner>/ai-lab-platform#39` and `Design: <owner>/ai-lab-platform#<the amending design PR>` (qualified references; `<owner>` is the owner of the platform repository), and each is mergeable on its own. PRs in this repository change paths under `operator_paths`, so each carries the PC-8 section "Operator script review". The order is a proposal.
 
 | # | Repository | PR (branch slug) | Content | Needs | Acceptance criteria |
 |---|---|---|---|---|---|
@@ -67,7 +67,7 @@ Starts when the amending design PR is merged and the terms check (Q26) is done; 
 | 16 | this repository | `e2e-facts` | The installed facts scripts of the `lab` and `operator` suites (privileged ones only on a marked instance, schema `e2e-facts/1`, no file content, key, fingerprint, address, or user name), their fixture trees, and, if Q34 is option A, the driver of the lab's token step through a pseudo-terminal; if Q38 is B, the machine-role steps on the lab | PR 15; Q32, Q34, Q38 decided | T-42, T-43, T-45 |
 | 17 | this repository | `e2e-accept` | `scripts/operator/e2e_accept/` with the modes (dry run, `--apply`, `--facts`, `--reset <run-id>`, `--validate-github`), the typed confirmation, the release check, the `lab` and `operator` suites with the traceability table and its test, the call of the engine of PR 12 as a library, the phase S12 and the expected-state profile of 16.6; `operator_endpoints` and the command allowlist get what it starts (PC-8 section "Operator script review") | PRs 12, 15, 16; Q35, Q36, Q39 decided | T-37, T-38, T-41, T-44, T-47 |
 | 18 | this repository | `e2e-machine-runbook` | Section 6 of [e2e-manual-procedure.md](e2e-manual-procedure.md) corrected against the code and merged into `docs/operations/e2e.md`; the controller, the markers, and the test instances in `docs/operations/operator.md` and `docs/operations/ai-host.md`; the index row in `docs/README.md` | PR 17 | The procedure of T-48 |
-| 19 | this repository | `e2e-wsl` | The `wsl` suite, written after CR-88 is merged: its marker, catalogue entries, and assertions replace the `skip` of PR 15; the channel as CR-88 and Q37 decide | CR-88 merged; Q37 decided | T-46 (suite), and the WSL items of CR-88 |
+| 19 | this repository | `e2e-wsl` | The `wsl` suite, written after CR-88 is merged: its marker, catalogue entries, and assertions replace the `skip` of PR 15; started on the AI workstation with `wsl.exe` (Q37), the rest as CR-88 decides | CR-88 merged; Q37 decided | T-46 (suite), and the WSL items of CR-88 |
 
 The post-ready record (Q40, T-49) is part of PR 11 (renderer, closed vocabulary, and the leak check over it), PR 12 (`--record` and the write at the end of `--apply`), and PR 17 (the machine line). The approver posts it by hand (manual procedure 2.8); no row adds a post.
 
@@ -77,12 +77,12 @@ Checklist of every PR above: the checklist of section 2.
 
 | When | Action |
 |---|---|
-| Before PR 10 | Check GitHub's terms on additional accounts (Q26; Q23 to Q27 are decided as recommended); if the answer is no, stop and choose the fallback (design 15.6) |
+| Before PR 10 | Nothing open: the terms check (Q26) found no problem on 2026-11-30, and Q23 to Q27 are decided as recommended |
 | After PR 13 | Create and secure the three test accounts (manual procedure, sections 0 and 1.1) |
 | After PR 14 | Create a release tag of this repository that contains the e2e script. The operator admin installs it (manual procedure, section 1.2) and the operator user checks `operator-check` |
 | First real run | Per run: create the three tokens, read the dry run, run `--preflight` and `--apply`, read the report, revoke the tokens, confirm that no `e2e-` repository remains, and post the record (manual procedure, section 2 and 2.8). This is T-36 |
 | After the first green run | Q24 is option 3: do the three manual checks of the procedure (section 4), then T-16 (b) is closed together with T-36. Close the held `0.1.1` release PR of the template unmerged unless a real `0.1.1` is wanted on its own merits |
-| Before PR 15 | Q32 to Q39 are decided as recommended. Say which reset tools you can offer and the interval (Q35); say how WSL access is provided (Q37, needed before PR 19) |
+| Before PR 15 | Nothing open: Q32 to Q39 are decided (Q35 is R1 only, as there are no reset tools; the WSL leg is started on the AI workstation, Q37) |
 | Before the first machine run | Provide the test instances and the controller (a test lab, a test operator machine, a test WSL); build the instances with the current profiles; create the markers, the test-only keys (never valid on a production machine), and the sudoers entries for the installed privileged scripts; write the targets file outside any repository (manual procedure, section 6). The operator admin and the lab admin do the root steps; Claude Code does none of them |
 | After PR 17 | Create a release tag that contains the controller's scripts; install it on the controller and the test instances |
 | First machine run | Dry run, `--apply` with the typed confirmation, read the report, confirm that the reset left no difference, and record the counts and yes or no. This is T-48. If Q39 is option A, tick the CR-57 approver checks from the report |
