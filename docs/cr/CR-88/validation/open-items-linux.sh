@@ -102,7 +102,16 @@ fi
 for u in ssh.service ssh.socket; do
   say "OI-3: $u enabled=$(systemctl is-enabled "$u" 2>/dev/null || true) active=$(systemctl is-active "$u" 2>/dev/null || true)"
 done
-say "OI-3: listeners on port 22: $(awk 'NR > 1 && $4 == "0A" && ($2 ~ /:0016$/) {n++} END {print n+0}' /proc/net/tcp /proc/net/tcp6 2>/dev/null)"
+say "OI-3: listeners on port 22: $(awk 'FNR > 1 && $4 == "0A" && ($2 ~ /:0016$/) {n++} END {print n+0}' /proc/net/tcp /proc/net/tcp6 2>/dev/null)"
+# Any listening TCP socket not bound to the loopback address (an active sshd with no port-22 listener may use another port).
+nonloop_ports=""
+nonloop_n=0
+while read -r h; do
+  [[ -n $h ]] || continue
+  nonloop_ports+="$((16#$h)) "
+  nonloop_n=$((nonloop_n + 1))
+done < <(awk 'FNR > 1 && $4 == "0A" && $2 !~ /^(0100007F|00000000000000000000000001000000):/ {split($2, a, ":"); print a[2]}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sort -u)
+say "OI-3: distinct ports of TCP sockets listening beyond the loopback address: $nonloop_n (port numbers: ${nonloop_ports:-none})"
 
 # ---- OI-4: what a Desktop session left in the AI user's home (names only)
 oi4_home=""
