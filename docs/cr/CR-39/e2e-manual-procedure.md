@@ -293,7 +293,7 @@ lab_admin = { name = "<account>", key = "<path-to-test-key>" }
 | 5 | Revoke the three tokens in the browser (section 2.6) | |
 | 6 | Read the report: failures by assertion ID with the contract item; the reset's differences by name | The record (section 2.8): it holds counts, yes or no, versions, assertion IDs, and aliases |
 | 7 | If the reset left a difference or the ledger is open: section 6.7 | |
-| 8 | Post the record as in section 2.8 (T-48, T-49). If Q39 is option A, tick the CR-57 approver checks from the report | |
+| 8 | Post the record as in section 2.8 (T-48, T-49). As Q39 is option A, tick the CR-57 approver checks from the report | |
 
 ### 6.7 Recovery on the machine side
 

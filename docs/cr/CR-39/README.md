@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #39 |
 | Class | 3 |
-| Status | Design with the approver's decisions Q1 to Q14 applied (architecture discussion, 2026-11-19), amended by Q15 and Q16 (2026-11-27), by Q17 to Q20 (2026-11-28), by Q21 and Q22 (2026-11-29: the automated end-to-end run) and by Q29 to Q31 and Q40 (2026-11-30: its machine side, meaning acceptance suites, provisioning and reset, admin-run facts, GitHub validation, and WSL; and a sanitised record that the approver posts). Q23 to Q27 and Q32 to Q39 are open questions for the approver. The template is implemented and merged in `ai-software-template`. The e2e amendment is in review; nothing of it is implemented |
+| Status | Design with the approver's decisions Q1 to Q14 applied (architecture discussion, 2026-11-19), amended by Q15 and Q16 (2026-11-27), by Q17 to Q20 (2026-11-28), by Q21 and Q22 (2026-11-29: the automated end-to-end run) and by Q29 to Q31 and Q40 (2026-11-30: its machine side, meaning acceptance suites, provisioning and reset, admin-run facts, GitHub validation, and WSL; and a sanitised record that the approver posts). Q23 to Q27 and Q32 to Q39 are decided as their recommendations (2026-11-30); the terms check (Q26), the reset tools (Q35), and the WSL access (Q37) stay with the user. The template is implemented and merged in `ai-software-template`. The e2e amendment is in review; nothing of it is implemented |
 | ADR | [ADR-008](../../adr/ADR-008-software-template.md) (Accepted, 2026-11-19). This PR also amends [ADR-003](../../adr/ADR-003-pr-centric-workflow.md) (Q8) and [ADR-005](../../adr/ADR-005-toolchain.md) (Q7) |
 | Origin | Baseline v0.1 Stage 5 (software template), which runs first since Stages 2 to 4 are postponed (baseline section 6, 2026-11-19) |
 

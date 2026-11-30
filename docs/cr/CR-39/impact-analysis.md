@@ -19,9 +19,9 @@ Later, in implementation PRs in `ai-software-template`: the template content of 
 
 **Amendment of 2026-11-30 (the machine side of the automation, Q29 to Q31), in the same design PR:**
 
-- `design.md` gets section 16 (acceptance suites, test instances and the controller, provisioning and reset, admin-run facts, validation of the GitHub test accounts, WSL), the guards G-10 to G-15, the decisions Q29 to Q31 and the open questions Q32 to Q39 in section 13, and rows in section 14; `acceptance-criteria.md` gets T-37 to T-48; `implementation-plan.md` gets PRs 15 to 19 and user-only actions; `e2e-manual-procedure.md` gets section 6.
+- `design.md` gets section 16 (acceptance suites, test instances and the controller, provisioning and reset, admin-run facts, validation of the GitHub test accounts, WSL), the guards G-10 to G-15, the decisions Q29 to Q31 and Q32 to Q39 (the recommendations, adopted) in section 13, and rows in section 14; `acceptance-criteria.md` gets T-37 to T-48; `implementation-plan.md` gets PRs 15 to 19 and user-only actions; `e2e-manual-procedure.md` gets section 6.
 - Later, in implementation PRs of this repository: `scripts/operator/e2e_accept/`, `scripts/operator/lib/operator_lib/e2e_target_*.py`, the installed facts scripts, `docs/operations/e2e.md`, and notes in `docs/operations/operator.md` and `docs/operations/ai-host.md`.
-- **No accepted record is amended.** ADR-011 decision 12 and ADR-012 OC-1, OC-8, and OC-9 stay as they are; the places where the requirement meets them are the questions Q32 to Q34 with a recommendation each. CR-88 (PR 89) is not changed and not decided here.
+- **No accepted record is amended.** ADR-011 decision 12 and ADR-012 OC-1, OC-8, and OC-9 stay as they are; the places where the requirement meets them are the questions Q32 to Q34, decided as recommended: each applies only to marked test instances. CR-88 (PR 89) is not changed and not decided here.
 - Nothing in this amendment changes code, a workflow, a setting, a token, an account, a machine, or a tag.
 
 Nothing in this design PR changes code, a workflow, a PR template, a label, a setting, or a tag, and the `ai-software-template` repository is not touched.
@@ -91,7 +91,7 @@ Nothing in this design PR changes code, a workflow, a PR template, a label, a se
 - Creates template release tags and applies the tag ruleset on the template; reviews each sync PR.
 - Approves ADR-009 and ADR-010 before Stage 5 starts.
 - Reviews the preset change PR in `ai-lab-infrastructure`, and runs the real throwaway-repository run (design section 12 (b)), including adding and removing the machine account as collaborator for it.
-- **E2e amendment:** decides Q23 to Q27 and checks GitHub's terms (Q26); creates and secures three test accounts; creates a release tag of this repository for the script; as operator user, runs the script per run (about an hour) with three short-lived tokens that the approver creates and revokes; reviews the pin moves; does the periodic account audit. The steps are in [e2e-manual-procedure.md](e2e-manual-procedure.md). The manual run with the production accounts, and the collaborator and allowlist changes it needed, are dropped if Q24 is decided as recommended.
+- **E2e amendment:** checks GitHub's terms (Q26; Q23 to Q27 are decided as recommended); creates and secures three test accounts; creates a release tag of this repository for the script; as operator user, runs the script per run (about an hour) with three short-lived tokens that the approver creates and revokes; reviews the pin moves; does the periodic account audit. The steps are in [e2e-manual-procedure.md](e2e-manual-procedure.md). The manual run with the production accounts, and the collaborator and allowlist changes it needed, are dropped (Q24 option 3).
 
 ## 5. Dependencies and assumptions
 
