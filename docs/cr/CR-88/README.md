@@ -4,7 +4,7 @@
 |---|---|
 | Issue | [#88](https://github.com/catango/ai-lab-platform/issues/88) (created on the approver's instruction, 2026-11-30; label `class:3`) |
 | Class | 3 (confirmed by the approver, 2026-11-30) |
-| Status | Design, draft; decisions WD-1 to WD-15 decided in the approver's review of 2026-11-30 and applied (design section 9.1); W0 waits for the corporate-policy check. Nothing is implemented; no ADR text, script, Ansible role, test, or runbook is changed |
+| Status | Design, draft; decisions WD-1 to WD-15 decided in the approver's review of 2026-11-30 and applied (design section 9.1); WSL is approved by the corporate-policy check (the approver's statement of 2026-11-30). Nothing is implemented; no ADR text, script, Ansible role, test, or runbook is changed |
 | ADR | Amends [ADR-012](../../adr/ADR-012-host-model.md) (host model, lab contract, lab setup, token step) and [ADR-001](../../adr/ADR-001-trust-model-and-execution.md) (decision 2, Claude Code only through Claude Desktop SSH sessions) **by proposal only**: the decision texts are not edited here; the "Amended by" rows are added when the approver accepts this design |
 | Origin | Requirement of the approver, 2026-11-29: WSL (Windows Subsystem for Linux), connected from Claude Code, becomes a second AI lab host in addition to the SSH-connected Debian VM, with the same protections adapted to WSL, designed separately (a design PR of its own, no code in it) |
 

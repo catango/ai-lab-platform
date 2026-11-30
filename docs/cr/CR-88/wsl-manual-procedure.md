@@ -130,7 +130,7 @@ id -nG <ai-user>
 getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }'
 ```
 
-**Expect:** `ID=debian` and `VERSION_ID="13"`; if the release is older, stop and tell the approver (LC-1 would fail, and nothing is upgraded in place). `adduser` asks the admin's password for `<admin-user>` once: choose a password only the owner knows. `id -nG <ai-user>` prints only the AI user's own group, with no `sudo`, `docker`, `lxd`, or `disk`. The last command lists exactly the two accounts. The three SSH lines show whether the image ships `openssh-server` and whether it is enabled or active (the approver's test saw it enabled and active; whether that is the image's default is to be confirmed: **record the three answers for WA-U1**).
+**Expect:** `ID=debian` and `VERSION_ID="13"`; if the release is older, stop and tell the approver (LC-1 would fail, and nothing is upgraded in place). `adduser` asks the admin's password for `<admin-user>` once: choose a password only the owner knows. `id -nG <ai-user>` prints only the AI user's own group, with no `sudo`, `docker`, `lxd`, or `disk`. The last command lists exactly the two accounts. The three SSH lines show whether `openssh-server` is installed and whether it is enabled or active. The Microsoft image does not ship it (the approver's test distribution had it installed manually), so on a fresh image expect it not installed: **record the three answers for WA-U1**.
 
 **If `openssh-server` is installed, disable or remove it now, before lab setup** (lab setup refuses while it is enabled or active, LW-7, and does not remove it). Still as root:
 
