@@ -42,7 +42,8 @@ Later, in the implementation PRs of the [plan](implementation-plan.md): the lab 
 ## 4. Operational impact on the approver
 
 - Created the CR issue (#88) and confirmed class 3 on 2026-11-30.
-- Posts the decisions WD-1 to WD-15 as a review on the design PR; the recommendation of each is in design section 9. The most consequential: WD-1 (interop and automount off), WD-7 (one Windows account for both a VM-lab client and a WSL lab), WD-8 (the eight residual risks).
+- Posted the decisions WD-1 to WD-15 as a review on the design PR (2026-11-30; design section 9.1). The most consequential: WD-1 (interop and automount off, plus the handler-disable unit), WD-7 (one Windows account for both a VM-lab client and a WSL lab; a dedicated account is not possible, so the exposures are named), WD-8 (the eight residual risks, on conditions).
+- Checks the corporate policy for the Claude Desktop WSL connection and local Linux on the managed laptop; W0 waits for it. Confirms whether `openssh-server` and `[automount] ldconfig` come from the Microsoft image, and runs the root test of the handler disable before W2.
 - Confirms that Desktop allows WSL sessions on the device and which setting does (WD-13).
 - After W2, cuts a release tag; runs or has the user run the real check U-W on a Windows 11 host; decides what follows a failed WA-U3 or a Desktop that needs interop.
 - Reviews and merges W0 to W4; closes the CR.
@@ -64,4 +65,4 @@ Before W2 merges: close this PR; nothing changed. After: the revert order of the
 
 ## 8. What is still open, and who decides
 
-The list is in design section 10: the issue number and class (approver), the decisions WD-1 to WD-15 (approver), the facts only a real Windows host can give (the user, through U-W), the setting that allows WSL sessions on a managed device (approver or Windows administrator), the Desktop-side leftovers after teardown (user reports, approver decides), and a Windows runner for CI (a separate decision, not in this CR).
+The list is in design section 10: the issue number and class (approver), the corporate-policy check and the root test of the handler disable (approver), the facts only a real Windows host can give (the user, through U-W), the setting that allows WSL sessions on a managed device (approver or Windows administrator), the Desktop-side leftovers after teardown (user reports, approver decides), and a Windows runner for CI (a separate decision, not in this CR).

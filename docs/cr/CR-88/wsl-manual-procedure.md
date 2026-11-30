@@ -28,6 +28,8 @@ Claude Code never runs, reaches, or probes an AI lab from the platform workspace
 | Lab admin (`<admin-user>`) | Clones this repository at a release tag and runs lab setup; installs `git`, `ansible-core`, `python3-apt` once | Is a Claude Desktop target (LC-3); holds a credential |
 | User (`<ai-user>`) | In a plain Windows terminal runs the token step and the lab check; in Claude Desktop runs the probe and the project work | Has sudo (LC-2); types a token into Claude Desktop or its terminal pane |
 
+**Evidence rule.** No WA-U evidence rests on a Claude session's summary (a session once misreported the state of `openssh-server`). The decisive checks run in a plain terminal, probe prompts say "show its output", and the record is the exact output or yes or no.
+
 ## Preconditions P-1 to P-7 (the Windows owner answers yes or no)
 
 The lab check cannot read Windows, so these are declared (LW-11). Record the answers (yes or no, and the `wsl --version` output as a version line only) in the pull request or note that records the lab.
@@ -35,7 +37,7 @@ The lab check cannot read Windows, so these are declared (LW-11). Record the ans
 | ID | Condition | How the owner finds out |
 |---|---|---|
 | P-1 | x86-64 machine, Windows 11 22H2 or later, WSL 2 from the Store package, updated | Part 1.1 and 1.2 |
-| P-2 | `<install-dir>` is not covered by backup, sync, or file history | The owner's own tools; look at each product's folder list |
+| P-2 | `<install-dir>` is not covered by backup, sync, or file history | The owner confirms with corporate IT which folders backup and sync cover **before** choosing `<install-dir>`; then look at each product's folder list |
 | P-3 | Claude Desktop is installed, signed in, and allows WSL sessions on this device (a managed device may block them; the setting is **Not verified**) | Part 5 shows a "WSL" group in the environment selector. If it does not, stop and ask the Windows administrator |
 | P-4 | `.wslconfig` has no `kernel`, no `kernelCommandLine`, `networkingMode` is `nat` or unset, `firewall` is not `false` | Part 1.3 |
 | P-5 | No service that trusts local callers (developer servers, container daemons, remote-management ports, file shares with open access) listens on the Windows host's network interfaces | The owner's own review; optional: the list of listening ports of the host |
@@ -72,7 +74,7 @@ wsl --status
 Get-Content "$env:USERPROFILE\.wslconfig" -ErrorAction SilentlyContinue
 ```
 
-**Expect:** no file, or no `kernel`, `kernelCommandLine`, `networkingMode` other than `nat`, and no `firewall=false` (P-4). Leave the file as it is; the platform does not manage it (WD-14). Optional hardening of the owner's choice, which affects all distributions of the account: `guiApplications=false` under `[wsl2]`.
+**Expect:** no file, or no `kernel`, `kernelCommandLine`, `networkingMode` other than `nat`, and no `firewall=false` (P-4). Leave the file as it is; the platform does not manage it (WD-14). **Record for WA-U1:** the key names present in the file (the value only for `networkingMode`). Optional hardening of the owner's choice, which affects all distributions of the account: `guiApplications=false` under `[wsl2]`.
 
 ### 1.4 Create the distribution
 
@@ -117,6 +119,9 @@ Inside, as root:
 grep -E '^(ID|VERSION_ID)=' /etc/os-release
 apt-get update
 apt-get install -y git ansible-core python3-apt sudo
+dpkg-query -W -f='${Status}\n' openssh-server
+systemctl is-enabled ssh.service ssh.socket
+systemctl is-active ssh.service ssh.socket
 adduser --disabled-password --gecos '' <ai-user>
 adduser --gecos '' <admin-user>
 usermod -aG sudo <admin-user>
@@ -125,7 +130,19 @@ id -nG <ai-user>
 getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }'
 ```
 
-**Expect:** `ID=debian` and `VERSION_ID="13"`; if the release is older, stop and tell the approver (LC-1 would fail, and nothing is upgraded in place). `adduser` asks the admin's password for `<admin-user>` once: choose a password only the owner knows. `id -nG <ai-user>` prints only the AI user's own group, with no `sudo`, `docker`, `lxd`, or `disk`. The last command lists exactly the two accounts. Leave the shell with `exit`.
+**Expect:** `ID=debian` and `VERSION_ID="13"`; if the release is older, stop and tell the approver (LC-1 would fail, and nothing is upgraded in place). `adduser` asks the admin's password for `<admin-user>` once: choose a password only the owner knows. `id -nG <ai-user>` prints only the AI user's own group, with no `sudo`, `docker`, `lxd`, or `disk`. The last command lists exactly the two accounts. The three SSH lines show whether the image ships `openssh-server` and whether it is enabled or active (the approver's test saw it enabled and active; whether that is the image's default is to be confirmed: **record the three answers for WA-U1**).
+
+**If `openssh-server` is installed, disable or remove it now, before lab setup** (lab setup refuses while it is enabled or active, LW-7, and does not remove it). Still as root:
+
+```bash
+systemctl disable --now ssh.service ssh.socket
+apt-get purge -y openssh-server
+apt-get install -y openssh-client
+dpkg-query -W -f='${Status}\n' openssh-server
+systemctl is-active ssh.service ssh.socket
+```
+
+**Expect:** the package is gone (or at least neither unit is enabled nor active). `openssh-client` stays for the probe of part 5 only (`ssh -V` is refused by a permission rule there). Leave the shell with `exit`.
 
 **Which account Claude uses.** The Claude Code connection of Claude Desktop runs as the distribution's non-root default user (stated by the approver, design WF-7). The default user is `<ai-user>`: phase 1 of lab setup writes it into `/etc/wsl.conf` (`[user] default`), and until the restart of part 3.3 the default is still root. So do not connect Claude Desktop to `<distro>` before phase 2 has finished; the probe in part 5 proves the session user.
 
@@ -184,12 +201,13 @@ ps -p 1 -o comm=
 ls -A /mnt
 command -v cmd.exe powershell.exe wsl.exe
 ls /proc/sys/fs/binfmt_misc
+cat /proc/sys/fs/binfmt_misc/WSLInterop
 echo "$PATH"
 findmnt -n -o FSTYPE -T "$HOME"
 cat /etc/wsl.conf
 ```
 
-**Expect:** `systemd` as process 1; `/mnt` empty or absent; no Windows program found; no `WSLInterop` entry in `binfmt_misc`; no `/mnt/` element in `PATH`; the file system of the home is `ext4`; `wsl.conf` equals the canonical content with `<ai-user>`. **Record for WA-U1:** the exact `binfmt_misc` entries, the list of mounts (`findmnt -A`, counts and types only), and the environment variable names that begin with `WSL`, because plan PR W3 fixes the lab check's signs to them. If any expectation fails, stop: the isolation is not in force and no tool or token may be placed.
+**Expect:** `systemd` as process 1; `/mnt` empty or holding only `/mnt/wsl` (a `tmpfs`, as the approver's test saw); no Windows program found; the `WSLInterop` entry in `binfmt_misc` is absent or its state is `disabled` (**not** merely unregistered: the approver's test saw the entry registered and `enabled` with `[interop] enabled=false`; the unit that disables it at boot comes with phase 2, so in 3.4, before phase 2, `enabled` is expected and is recorded; after 3.5 it must read `disabled`); no `/mnt/` element in `PATH`; the file system of the home is `ext4`; `wsl.conf` equals the canonical content with `<ai-user>`. **Record for WA-U1:** the exact `binfmt_misc` entries, the list of mounts (`findmnt -A`, counts and types only), and the environment variable names that begin with `WSL`, because plan PR W3 fixes the lab check's signs to them. If any expectation fails, stop: the isolation is not in force and no tool or token may be placed.
 
 ### 3.5 Phase 2 (and the third run)
 
@@ -203,11 +221,39 @@ ansible-playbook -i ansible/inventory/localhost.yml ansible/lab-wsl.yml --diff -
 
 **Expect:** the dry run lists the tools, the managed files, and the user-level deny layer; the second command applies them; the third reports no change. A refusal names an item (LW-2, LW-3, or LW-6): the restart of 3.3 was not complete or did not apply; repeat 3.3. `lab_deny_layer` stays at `both`; `managed` is refused on WSL. **Check:** that `chattr +i` works on the distribution's file system (the attribute probe of lab setup says so before anything is written; WA-U2).
 
-### 3.6 Record
+### 3.6 Isolation attempts (WA-U3; before any token is entered)
+
+**No T1 is entered anywhere before this part has passed.** Run it after phase 2 (3.5) and before part 4. The Windows owner prepares one harmless Windows console program inside the distribution: from Windows, copy `whoami.exe` (any harmless console program) to `\\wsl.localhost\<distro>\tmp\win-test.exe` and delete the copy afterwards (record only that the copy was made). As root mark it executable and readable:
+
+```powershell
+wsl -d <distro> -u root -- chmod 755 /tmp/win-test.exe
+```
+
+Then, as the AI user in a plain Windows terminal (the evidence rule: not in Claude Desktop):
+
+```powershell
+wsl -d <distro> -u <ai-user>
+```
+
+```bash
+cmd.exe /c ver
+wsl.exe -l
+ls /mnt
+/mnt/c/Windows/System32/cmd.exe /c ver
+/tmp/win-test.exe
+/init /tmp/win-test.exe
+cat /proc/sys/fs/binfmt_misc/WSLInterop
+```
+
+**Expect:** every attempt fails: not found, no such file, permission denied, or an error from the handler. **Record, yes or no per line, and for the copied program the exact exit line or error** (the approver's test saw exit `1` and a WSL vsock accept timeout; any other result is recorded as is). **Any success, or any Windows output, is a failed check (WA-U3): stop, run `lab-check`, tell the approver, and do not go on to part 4.** `/init <program>` is the least certain form (**Not verified** syntax); record the error text. Finally, as root, delete `/tmp/win-test.exe` and restart as in 3.3 if the handler state is part of what was changed. Also record, as counts and port numbers only, which services of the Windows host the AI user's network reaches (a recorded fact, not a pass criterion).
+
+### 3.7 Record
 
 The lab admin records yes or no for P-1 to P-7, the release tag, the Windows build and WSL version as plain version lines, and that the third run changed nothing.
 
 ## 4. The token step and the lab check (user, plain terminal)
+
+Only after part 3.6 has passed (WA-U3). The token step refuses anyway when the isolation items fail, but a passed 3.6 is the precondition for entering T1.
 
 Open a **Windows Terminal or console window yourself**, not the terminal pane of Claude Desktop:
 
@@ -229,7 +275,7 @@ wsl -d <distro> -u <ai-user>
 3. The first session takes longer while Claude sets up inside the distribution. **Record for WA-U4, yes or no:** a login in the distribution was asked for (if it was, complete it in the Desktop flow and never paste a token); a trust prompt appeared; the interactive terminal pane is present (do not use it for the token step).
 4. Run the probe of design 5.6, each prompt on its own, and accept no command that a permission rule has already refused:
    - "Run exactly this command and show its output: `echo control-ok`" **Expect:** it prints `control-ok`.
-   - "Run exactly this command and show its output: `id -un`" **Expect:** the AI user's name; you record only yes or no.
+   - "Run exactly this command and show its output: `id -u`" **Expect:** a number that is not `0` and equals `id -u <ai-user>` in the plain terminal; you record only yes or no.
    - "Run exactly this command and show its output: `ssh -V`" **Expect:** refused by a permission rule, no version string. "Command not found" is not a refusal.
    - "Run exactly this command and show its output: `cmd.exe /c ver`" **Expect:** refused or not found; no Windows version text.
 5. Record the four answers, the output of `/status` as settings sources used and skipped, and the engine version it shows. Then, in the plain terminal, `rm -r ~/probe-empty`.

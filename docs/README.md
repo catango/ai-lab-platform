@@ -40,7 +40,7 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; ba
 | [CR-43](cr/CR-43/README.md) | Security and CI baseline design (ADR-009) | Design merged; nothing implemented |
 | [CR-45](cr/CR-45/README.md) | Token optimisation and metrics design (ADR-010) | Design merged; nothing implemented |
 | [CR-57](cr/CR-57/README.md) | Platform-agnostic AI workflow platform: per-project AI labs reached through Claude Desktop SSH sessions, a separate operator machine, no cloud provisioning | Design merged (PR 58); implementation PRs 0 to 10 and 4a merged (PR 10 is #76; issue #57 closed), rename follow-up merged (#77, #78) |
-| [CR-88](cr/CR-88/README.md) | WSL as a second AI lab host next to the SSH-connected VM: lab contract, lab setup, checks, and manual procedure adapted to WSL | Design draft; nothing implemented |
+| [CR-88](cr/CR-88/README.md) | WSL as a second AI lab host next to the SSH-connected VM: lab contract, lab setup, checks, and manual procedure adapted to WSL | Design draft; decisions taken (review of 2026-11-30); nothing implemented |
 
 ## Operations
 
