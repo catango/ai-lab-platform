@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | Proposed with design section 15. It becomes the runbook `docs/operations/e2e.md` in the implementation PR (plan row 13) and is then corrected against what GitHub's pages and the first real run show |
-| Implements | [design.md](design.md) section 15 (Q21, Q22) |
+| Implements | [design.md](design.md) section 15 (Q21, Q22) and section 16 (Q29 to Q31; section 6 below) |
 | Performed by | The approver in a browser and on the operator machine as the **operator user** (the operator admin installs the scripts, [operator.md](../../operations/operator.md) section 4). Claude Code writes the scripts and this procedure and never performs any step |
 
 **I could not check GitHub's pages while writing this.** Field names, permission names, and expiry choices below are what I expect them to be. Where a page differs, stop, change nothing else, and tell Claude Code the difference in words (no screenshot with a token or an account name), so the procedure and the policy table are corrected in a PR.
@@ -19,6 +19,7 @@
 | `<platform-project>` | The name this repository's scripts are installed under on the operator machine ([operator.md](../../operations/operator.md) section 4) |
 | `<release-tag>` | The release tag of this repository that contains the e2e script |
 | `<output-dir>` | The project's operator output directory (mode 0700); the script runs in it |
+| `<instance-id>`, `<host-or-address>`, `<account>`, `<path-to-test-key>` | Values of the targets file (section 6.5). They stay in that file and never enter this repository |
 
 ## 0. Precondition: GitHub's terms (approver, once)
 
@@ -233,3 +234,71 @@ Delete it in the browser at once (section 2.6) and remove the shell history entr
 ### 5.7 A test account is locked, suspended, or lost
 
 Stop. Do not create a replacement without repeating section 0. Tell Claude Code. The manual run of design section 12 (b) is the fallback.
+
+## 6. The machine side: test instances and the controller (design section 16)
+
+Status: proposed with design section 16 and **not implemented**. The names of the entry points, the file formats, and the paths below are placeholders that implementation PRs 15 to 18 fix. Every step here is done by the approver, the lab admin, or the operator admin, on test machines only. Claude Code does none of it, does not use the access that is provided, and never sees a key, a host name, or the targets file.
+
+**Do not start before** Q32 to Q39 are decided (design section 13): they decide whether the controller exists, whether the admin-run facts are allowed on the test operator machine, whether the token step is driven, the reset level, and the WSL channel.
+
+### 6.1 Provide the test instances (approver)
+
+1. Provide a test **lab**, a test **operator machine**, and, when CR-88 is merged, a test **WSL**. Build each with the current profile at a release tag of this repository, exactly as a production machine is built (ADR-012 sections 4 and 5). Use no host, account, or key of a production machine.
+2. Provide a **controller**: a Debian 13 x86-64 machine that is none of the instances and is used for tests only.
+3. Decide how you reset an instance (design 16.4, level R2): a snapshot restore, a rebuild from the profiles, or `wsl --export` and `--import`. Tell Claude Code which, and the interval (Q35).
+
+### 6.2 The marker (the admin of each instance, once)
+
+The marker is a root-owned file that holds the instance's role (`lab`, `operator`, or `wsl`) and a random instance ID. Create it as the instance's admin when you build the instance. Its path, format, and mode are fixed in PR 15 and then written here. Never create a marker on a production machine, and never let a script create one: no script does. Write the instance ID in the targets file (6.5) and nowhere else.
+
+### 6.3 Test-only keys (approver, on the controller)
+
+Create a new key pair for each account of each instance that the suites use (the AI user and the lab admin of the lab, the operator user and the operator admin of the operator machine). Never reuse a key that exists anywhere else. The instance's admin installs each public key through the profile's provisioning, with the rules of ADR-012 decision 5 (one key per account, `restrict,pty` for the AI user). Protect each private key with a passphrase that you type at the prompt. List the keys on the controller by name and confirm that none of them is in any production machine's authorized keys. A key that is valid on a production machine does not belong on the controller (design guard G-13).
+
+### 6.4 The sudoers entries (the admin of each instance)
+
+For each installed privileged script, add one entry that lets the admin account run that script by its absolute path, and nothing else. Check the file with `visudo -c`. The exact lines come with PR 16. The entries exist on test instances only (the scripts refuse without the marker).
+
+### 6.5 The targets file (approver, on the controller)
+
+Write it outside every git work tree, with mode 0600, for example under the controller's own configuration directory. It holds identifiers, so it never goes into this repository, a chat, a PR, or a log. The controller refuses it inside a work tree or with a wider mode. An illustration (the real schema comes with PR 15):
+
+```toml
+[lab]
+kind = "lab"
+host = "<host-or-address>"
+port = 22
+marker_id = "<instance-id>"
+[lab.accounts]
+ai_user = { name = "<account>", key = "<path-to-test-key>" }
+lab_admin = { name = "<account>", key = "<path-to-test-key>" }
+```
+
+### 6.6 A machine run (approver, on the controller)
+
+| Step | Do | Read |
+|---|---|---|
+| 1 | Install the controller's scripts at a release tag of this repository (the tag of PR 17 or later) | The tag check passes |
+| 2 | Run the dry run | The plan: targets by alias, the catalogue commands per target, the provisioning list, the suites, the reset, and the guards. Nothing was called |
+| 3 | Run `--preflight` (read-only) | Every marker verified, role and ID equal to the targets file; baselines recorded; the GitHub baseline clean |
+| 4 | Run `--apply` and type the run ID the dry run printed. Type the three test tokens and the key passphrases at the prompts | The summary: suites passed of total, reset verified yes or no |
+| 5 | Revoke the three tokens in the browser (section 2.6) | |
+| 6 | Read the report: failures by assertion ID with the contract item; the reset's differences by name | Paste only the summary (it holds counts, yes or no, and aliases) |
+| 7 | If the reset left a difference or the ledger is open: section 6.7 | |
+| 8 | Record the result with Claude Code, counts and yes or no only (T-48). If Q39 is option A, tick the CR-57 approver checks from the report | |
+
+### 6.7 Recovery on the machine side
+
+| Situation | Do |
+|---|---|
+| A target is refused (marker missing, role or ID differs) | Stop. Check that the alias points at the instance you meant. Do not create or edit a marker to make the run pass unless you built that instance as a test instance and the ID is yours |
+| The targets file is refused | Move it out of the work tree and set the mode to 0600 |
+| A reset did not finish (the ledger is open, a new run is refused) | Run `--reset <run-id>` (dry run first, then `--apply`). If it still shows a difference, rebuild or restore the instance (R2) |
+| A run was killed | As above, and run section 5.1 for the GitHub side |
+| A test key may have leaked | The instance's admin removes the public key from the instance; create a new key pair (6.3); revoke the passphrase's reuse elsewhere |
+| The controller is lost or replaced | Rebuild it, create new test keys, remove the old public keys from the instances, rewrite the targets file |
+| WSL is refused or cannot be reached | The `wsl` assertions are `skip` with the reason `pending CR-88` until CR-88 is merged and the channel exists (Q37) |
+
+### 6.8 Never
+
+Do not put a production key, token, or host on the controller. Do not use a production machine as a target. Do not paste the targets file, a host name, an address, or a key into a chat, a PR, an issue, or a log. Do not run a privileged script on a machine that has no marker (it refuses; do not work around it).
