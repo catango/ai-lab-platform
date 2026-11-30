@@ -1,4 +1,4 @@
-# CR-9001 Design: WSL as a second AI lab host
+# CR-88 Design: WSL as a second AI lab host
 
 Status: draft design, proposed to the approver. **Nothing in this file is decided until the approver decides it** (section 9). It changes no ADR text, script, Ansible role, test, or runbook, and nothing in it was run: no Windows machine, no WSL, and no AI lab was reached. Labels: facts WF-n, threats WT-n, new lab items LW-n, risks RW-n, decisions for the approver WD-n; criteria WA-n are in [acceptance-criteria.md](acceptance-criteria.md). Labels LC-n, OC-n, PA-n, RR-Pn, Z-n are those of [ADR-012](../../adr/ADR-012-host-model.md) and the [CR-57 design](../CR-57/design.md). The number 9001 is a placeholder (see the [README](README.md)).
 
@@ -362,7 +362,7 @@ Each row is an open question with options and a recommendation. Nothing is decid
 
 | Item | Decides |
 |---|---|
-| The CR issue number (the design carries the placeholder 9001); class 3 confirmation | Approver: create the issue and supply `<n>`; the directory, branch, and PR reference are renamed |
+| The CR issue number and the class | Settled on 2026-11-30: issue #88, class 3 confirmed by the approver |
 | The decisions WD-1 to WD-15 | Approver, by a review on this PR |
 | Whether Claude Desktop's WSL session needs interop, whether it needs a login in the distribution, what it installs and from which host (WF-8 to WF-10); and that it runs as the non-root default user, as the approver states (WF-7) | Nobody can decide it from here: the user-only check WA-U4 on a real Windows host records it; the approver decides what follows (WD-1, RW-5) |
 | The setting that allows WSL sessions where a Windows managed settings file exists (WF-5), and the default of `wslInheritsWindowsSettings` (WF-13) | The approver or the Windows administrator; the facts are read from the admin setup page and the settings reference at plan PR W4 |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Draft, part of the design of CR-9001 (placeholder number). Nothing in it has been run**: no Windows machine, no WSL, and no AI lab was reached when it was written. Every "Expect" line is a prediction from documentation until the user-only real check U-W of the [implementation plan](implementation-plan.md) has run it; commands marked **check** may need correction then |
+| Status | **Draft, part of the design of CR-88. Nothing in it has been run**: no Windows machine, no WSL, and no AI lab was reached when it was written. Every "Expect" line is a prediction from documentation until the user-only real check U-W of the [implementation plan](implementation-plan.md) has run it; commands marked **check** may need correction then |
 | Becomes | `docs/operations/wsl-lab.md`, in plan PR W4, after the user-only real check (step U-W of the plan) |
 | Implements | [design.md](design.md) sections 4 and 5; criteria WA-U1 to WA-U6 of [acceptance-criteria.md](acceptance-criteria.md) |
 | Performed by | The **Windows owner** (the person who owns the Windows account; PowerShell), the **lab admin** (the same person, as the Linux admin user inside the distribution), the **user** (the same person, as the AI user, in a plain terminal and in Claude Desktop). On one Windows account these are one human (WD-3); the steps say which role acts |

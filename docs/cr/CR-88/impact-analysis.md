@@ -1,4 +1,4 @@
-# CR-9001 Impact analysis
+# CR-88 Impact analysis
 
 Facts about the repository are read in `main` at `27b93b9`; facts about WSL and Claude Desktop are from the sources of design section 2 (fetched 2026-11-29), with **Not verified** marked there. Nothing was run, and no Windows machine, WSL, or AI lab was reached.
 
@@ -41,7 +41,7 @@ Later, in the implementation PRs of the [plan](implementation-plan.md): the lab 
 
 ## 4. Operational impact on the approver
 
-- Creates the CR issue and supplies its number (the design carries the placeholder 9001); confirms class 3.
+- Created the CR issue (#88) and confirmed class 3 on 2026-11-30.
 - Posts the decisions WD-1 to WD-15 as a review on the design PR; the recommendation of each is in design section 9. The most consequential: WD-1 (interop and automount off), WD-7 (one Windows account for both a VM-lab client and a WSL lab), WD-8 (the eight residual risks).
 - Confirms that Desktop allows WSL sessions on the device and which setting does (WD-13).
 - After W2, cuts a release tag; runs or has the user run the real check U-W on a Windows 11 host; decides what follows a failed WA-U3 or a Desktop that needs interop.

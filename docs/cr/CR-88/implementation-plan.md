@@ -1,6 +1,6 @@
-# CR-9001 Implementation plan
+# CR-88 Implementation plan
 
-Starts only after the approver has decided the questions of [design.md](design.md) section 9 and the follow-up design PR (step W0) has merged (ADR-003 section 4: implementation starts only after the design is merged; no approved `design.md`, `acceptance-criteria.md`, or ADR is edited in an implementation PR). Each PR runs in its own session, in this repository, on a branch `impl/CR-<n>-<slug>`; it declares `Implements: #<n>` and `Design:` with the design PR number, where `<n>` is the issue number the approver supplies (the README explains the placeholder 9001). Slugs and file lists are proposals; each PR starts with an inventory that corrects them. Every PR is mergeable on its own and leaves the VM lab unchanged: the VM code path, its playbook, and its tests are not edited by any PR below.
+Starts only after the approver has decided the questions of [design.md](design.md) section 9 and the follow-up design PR (step W0) has merged (ADR-003 section 4: implementation starts only after the design is merged; no approved `design.md`, `acceptance-criteria.md`, or ADR is edited in an implementation PR). Each PR runs in its own session, in this repository, on a branch `impl/CR-<n>-<slug>`; it declares `Implements: #<n>` and `Design:` with the design PR number, where `<n>` is the issue number of this CR, 88. Slugs and file lists are proposals; each PR starts with an inventory that corrects them. Every PR is mergeable on its own and leaves the VM lab unchanged: the VM code path, its playbook, and its tests are not edited by any PR below.
 
 ## 1. Order and rules
 
@@ -35,7 +35,7 @@ Every criterion WA-1 to WA-17 and WA-U1 to WA-U6 appears in at least one row, an
 
 | Step | Who | When | What |
 |---|---|---|---|
-| U-1 | Approver | Before anything else | Create the CR issue (class 3 label), supply its number `<n>`; the directory `docs/cr/CR-9001/`, the branch, and the PR reference are renamed to it (a new branch and a new draft PR with the same commits; the design PR is not merged under the placeholder) |
+| U-1 | Approver | Done, 2026-11-30 | The CR issue is #88 (class 3 label), created on the approver's instruction; the directory, branch, and PR carry its number. Class 3 confirmed |
 | U-2 | Approver | After reading the design | Post the decisions WD-1 to WD-15 as a review on the design PR (an approver review is the only channel for decisions); say which residual risks RW-1 to RW-8 are accepted (WD-8) |
 | U-3 | Approver | Before the first lab | Confirm that Claude Desktop allows WSL sessions on the Windows device and name the setting if a Windows managed settings file exists (WD-13); confirm the Windows version rule (WD-5) |
 | U-4 | Approver | After W2 | Cut a release tag that contains W1 and W2; the tag is the first one lab setup on WSL can run from |
