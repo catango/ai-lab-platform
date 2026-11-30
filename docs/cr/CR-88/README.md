@@ -21,6 +21,7 @@ An AI lab today is a disposable Debian 13 x86-64 VM that Claude Desktop reaches 
 | [wsl-manual-procedure.md](wsl-manual-procedure.md) | The manual procedure in full, to become a runbook in `docs/operations/` in the implementation PR |
 | [acceptance-criteria.md](acceptance-criteria.md) | Criteria WA-1 and following, with command or fixture and the PR that verifies each |
 | [implementation-plan.md](implementation-plan.md) | PRs, each mergeable on its own, and the user-only steps |
+| [validation/](validation/README.md) | Two draft, unrun scripts that settle the open items that need a real Windows host (handler-disable root test, image defaults, distribution counts, managed settings file, `.wslconfig` keys) |
 
 ## Numbering
 
