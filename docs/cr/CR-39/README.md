@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #39 |
 | Class | 3 |
-| Status | Design with the approver's decisions Q1 to Q14 applied (architecture discussion, 2026-11-19), amended by Q15 and Q16 (2026-11-27), by Q17 to Q20 (2026-11-28), by Q21 and Q22 (2026-11-29: the automated end-to-end run) and by Q29 to Q31 (2026-11-30: its machine side, meaning acceptance suites, provisioning and reset, admin-run facts, GitHub validation, and WSL). Q23 to Q27 and Q32 to Q39 are open questions for the approver. The template is implemented and merged in `ai-software-template`. The e2e amendment is in review; nothing of it is implemented |
+| Status | Design with the approver's decisions Q1 to Q14 applied (architecture discussion, 2026-11-19), amended by Q15 and Q16 (2026-11-27), by Q17 to Q20 (2026-11-28), by Q21 and Q22 (2026-11-29: the automated end-to-end run) and by Q29 to Q31 and Q40 (2026-11-30: its machine side, meaning acceptance suites, provisioning and reset, admin-run facts, GitHub validation, and WSL; and a sanitised record that the approver posts). Q23 to Q27 and Q32 to Q39 are open questions for the approver. The template is implemented and merged in `ai-software-template`. The e2e amendment is in review; nothing of it is implemented |
 | ADR | [ADR-008](../../adr/ADR-008-software-template.md) (Accepted, 2026-11-19). This PR also amends [ADR-003](../../adr/ADR-003-pr-centric-workflow.md) (Q8) and [ADR-005](../../adr/ADR-005-toolchain.md) (Q7) |
 | Origin | Baseline v0.1 Stage 5 (software template), which runs first since Stages 2 to 4 are postponed (baseline section 6, 2026-11-19) |
 
@@ -19,8 +19,8 @@ Stage 5 entry needs ADR-008, ADR-009, and ADR-010 approved. This CR delivers ADR
 | File | Purpose |
 |---|---|
 | [impact-analysis.md](impact-analysis.md) | What changes, security impact, rollback, alternatives |
-| [design.md](design.md) | Decisions ST-1 to ST-19, the structure, template-sync and init, Skills, gate and CI, architectures, the Stage 5 exit, the automated end-to-end run (sections 15 and 16), the approver's decisions Q1 to Q22 and Q29 to Q31, the open questions Q23 to Q27 and Q32 to Q39, and what is still open |
-| [acceptance-criteria.md](acceptance-criteria.md) | Criteria T-1 to T-48 (T-18 unused) with evidence; T-16 is the Stage 5 exit criterion, T-23 to T-36 cover the automated end-to-end run, T-37 to T-48 its machine side |
+| [design.md](design.md) | Decisions ST-1 to ST-19, the structure, template-sync and init, Skills, gate and CI, architectures, the Stage 5 exit, the automated end-to-end run (sections 15 and 16), the approver's decisions Q1 to Q22, Q29 to Q31, and Q40, the open questions Q23 to Q27 and Q32 to Q39, and what is still open |
+| [acceptance-criteria.md](acceptance-criteria.md) | Criteria T-1 to T-49 (T-18 unused) with evidence; T-16 is the Stage 5 exit criterion, T-23 to T-36 cover the automated end-to-end run, T-37 to T-48 its machine side, T-49 the post-ready record |
 | [implementation-plan.md](implementation-plan.md) | Nine proposed implementation PRs in `ai-software-template` (merged), ten more PRs for the end-to-end run (five for the GitHub run in both repositories, five for the machine side in this repository), the preset outside CR-39, preconditions, and user-only actions |
 | [e2e-manual-procedure.md](e2e-manual-procedure.md) | The manual steps of the end-to-end run in full: accounts, tokens, a run, periodic work, recovery, and the machine side (test instances, controller, markers, keys). It becomes `docs/operations/e2e.md` in an implementation PR |
 

@@ -6,7 +6,7 @@
 | Governing records | Baseline v0.1 (sections 3, 6, 7, 8), ADR-001 (decisions 6 to 8, section 5), ADR-003 (sections 3 to 8), ADR-005 (decisions 1 and 3 to 7), ADR-011 (decisions 2 to 4, 6, 11, 12, 17) and CR-18 (the operator contract, for section 15) |
 | Record produced | [ADR-008](../../adr/ADR-008-software-template.md), status Proposed. Amended in this PR: [ADR-003](../../adr/ADR-003-pr-centric-workflow.md) (Q8) and [ADR-005](../../adr/ADR-005-toolchain.md) (Q7), each with an "Amended by" row |
 | Scope | Design only. Nothing is implemented, and the `ai-software-template` repository is not touched |
-| State | The approver's decisions Q1 to Q14 of the architecture discussion (review on PR #40, 2026-11-19) are applied in this file, in ADR-008, and in the other CR-39 files. Section 13 records them. Section 14 lists what stays open. Amended after the merge of PR #40 (design PR `design/CR-39-provenance-location`): the provenance of the seeded generic code is recorded in a template-only file, not in the payload manifest (sections 3, 4, and 14). Amended again (design PR `design/CR-39-tc-amendments`, the approver's decisions of 2026-11-27, Q15 and Q16): a template-sync PR may also add a new `seeded` path, and an init PR may append the preset's entries to `permissions.deny` of `.claude/settings.json` (sections 3, 4, 5, 13, and 14). Amended a third time (design PR `design/CR-39-seeded-files`, the approver's decisions of 2026-11-28, Q17 to Q20): the required status checks are the aggregate jobs, the template ships three seeded files (`dependabot.yml`, `CODEOWNERS`, `SECURITY.md`) with the checks `dependabot-config` and `codeowners`, the seeded `dependabot.yml` has no `pip` entry, and `owned-drift` allows a `uses:`-only change to the same action (sections 3, 4, 8, 11, 13, and 14). Amended a fourth time (design PR `design/CR-39-e2e-automation`, the approver's decisions of 2026-11-29, Q21 and Q22): the real run of section 12 (b) is automated end to end with automatic fact collection and dedicated test accounts, never the production accounts (new section 15 and the file [e2e-manual-procedure.md](e2e-manual-procedure.md); decisions ST-16 to ST-19; sections 2, 12, 13, and 14). Q23 to Q27 are open questions for the approver in section 13. Amended a fifth time (the same design PR, the approver's additional requirements of 2026-11-30, Q29 to Q31): automated acceptance tests, provisioning and reset, fact collection with admin accounts, validation of the GitHub accounts, and WSL (new section 16; open questions Q32 to Q39). |
+| State | The approver's decisions Q1 to Q14 of the architecture discussion (review on PR #40, 2026-11-19) are applied in this file, in ADR-008, and in the other CR-39 files. Section 13 records them. Section 14 lists what stays open. Amended after the merge of PR #40 (design PR `design/CR-39-provenance-location`): the provenance of the seeded generic code is recorded in a template-only file, not in the payload manifest (sections 3, 4, and 14). Amended again (design PR `design/CR-39-tc-amendments`, the approver's decisions of 2026-11-27, Q15 and Q16): a template-sync PR may also add a new `seeded` path, and an init PR may append the preset's entries to `permissions.deny` of `.claude/settings.json` (sections 3, 4, 5, 13, and 14). Amended a third time (design PR `design/CR-39-seeded-files`, the approver's decisions of 2026-11-28, Q17 to Q20): the required status checks are the aggregate jobs, the template ships three seeded files (`dependabot.yml`, `CODEOWNERS`, `SECURITY.md`) with the checks `dependabot-config` and `codeowners`, the seeded `dependabot.yml` has no `pip` entry, and `owned-drift` allows a `uses:`-only change to the same action (sections 3, 4, 8, 11, 13, and 14). Amended a fourth time (design PR `design/CR-39-e2e-automation`, the approver's decisions of 2026-11-29, Q21 and Q22): the real run of section 12 (b) is automated end to end with automatic fact collection and dedicated test accounts, never the production accounts (new section 15 and the file [e2e-manual-procedure.md](e2e-manual-procedure.md); decisions ST-16 to ST-19; sections 2, 12, 13, and 14). Q23 to Q27 are open questions for the approver in section 13. Amended a fifth time (the same design PR, the approver's additional requirements of 2026-11-30, Q29 to Q31, and Q40): automated acceptance tests, provisioning and reset, fact collection with admin accounts, validation of the GitHub accounts, and WSL (new section 16; open questions Q32 to Q39). |
 
 ## 1. Scope and boundaries
 
@@ -254,7 +254,7 @@ Listed, not decided.
 
 ## 13. Decisions of the approver (2026-11-19, 2026-11-27, 2026-11-28, 2026-11-29, and 2026-11-30)
 
-Q1 to Q14 are recorded from the approver's review on PR #40 (architecture discussion, 2026-11-19); Q15 and Q16 from the approver's decisions of 2026-11-27; Q17 to Q20 from the approver's decisions of 2026-11-28; Q21 and Q22 from the approver's decisions of 2026-11-29; Q29 to Q31 from the additional requirements of 2026-11-30. Wording is condensed; each decision is applied in the section named. The questions Q23 to Q27 and Q32 to Q39 below the table are **open questions**, not decisions.
+Q1 to Q14 are recorded from the approver's review on PR #40 (architecture discussion, 2026-11-19); Q15 and Q16 from the approver's decisions of 2026-11-27; Q17 to Q20 from the approver's decisions of 2026-11-28; Q21 and Q22 from the approver's decisions of 2026-11-29; Q29 to Q31 and Q40 from the additional requirements and instructions of 2026-11-30. Wording is condensed; each decision is applied in the section named. The questions Q23 to Q27 and Q32 to Q39 below the table are **open questions**, not decisions.
 
 | # | Decision | Applied in |
 |---|---|---|
@@ -283,8 +283,9 @@ Q1 to Q14 are recorded from the approver's review on PR #40 (architecture discus
 | Q29 | Decision of 2026-11-30 (acceptance tests). **Automated acceptance tests are required** for the automation and for what it validates | Section 16.3, T-37, T-38 |
 | Q30 | Decision of 2026-11-30 (scope of the automation). It includes **provisioning of test data** to the AI lab and the operator machine, **modification of the GitHub accounts**, and **reset to the original state** after the test run. I read the accounts as the three test accounts of Q22 and the modification as repository-level settings (Q36) | Sections 16.4 and 16.6, T-40, T-41, T-44 |
 | Q31 | Decision of 2026-11-30 (fact collection). It includes **scripts executed with admin accounts** on the operator machine and the AI lab, **automated validation of the settings of the GitHub accounts**, and **automated validation of WSL**. Access to the AI lab, the operator machine, and WSL **is provided** by the approver. Where this meets ADR-011 decision 12, OC-1, OC-9, or CR-88, the design keeps the accepted record and asks (Q32 to Q37) | Sections 16.1, 16.2, 16.5 to 16.7, T-39, T-42, T-43, T-45, T-46 |
+| Q40 | Decision of 2026-11-30 (a sanitised record to post). The tooling **generates sanitised test output that the approver can post**: a `record.md` after every run (counts, yes or no, versions, and assertion IDs only), checked by the leak check before it is written. **The approver posts it**; nothing posts automatically, because a post from the credentialed process would need a write credential for this repository (Q22) | Sections 15.3 and 15.8, T-49, the manual procedure (2.8 and 6.6) |
 
-Q21 and Q22 are applied by the design PR `design/CR-39-e2e-automation`, and so are Q29 to Q31; Q17 to Q20 by the design PR `design/CR-39-seeded-files`; Q15 and Q16 by the design PR `design/CR-39-tc-amendments`.
+Q21 and Q22 are applied by the design PR `design/CR-39-e2e-automation`, and so are Q29 to Q31 and Q40; Q17 to Q20 by the design PR `design/CR-39-seeded-files`; Q15 and Q16 by the design PR `design/CR-39-tc-amendments`.
 
 **Open questions for the approver (Q23 to Q27 for section 15, Q32 to Q39 for section 16).** Each has a recommendation. None is decided; the design in sections 15 and 16 is written on the recommendations and says where it would change.
 
@@ -370,6 +371,7 @@ Names used below. **Roles:** `owner` (the test owner: owns every throwaway repos
 | `--preflight` | GET only, the client is read-only in code | Asks for the three tokens, runs phase S0, prints the facts. The read-only client raises before building a request that is not a GET. A `TE` token is a write token, so this mode limits the script, not the token |
 | `--apply` | Reads and writes | Runs S0 to S11 after a typed confirmation: the operator types the run ID printed by the dry run. End of input declines. Cleanup always runs |
 | `--facts <run-id>` or `--facts --last` | GET only, read-only client | Re-collects the facts of the run's repositories that still exist (after a crash, before the janitor), or, with `--last`, re-renders the summary from the stored report with no network |
+| `--record <run-id>` or `--record --last` | None. No token is asked for | Renders the post-ready record again from the stored report (15.8, Q40). Writes `record.md` and prints it. `--apply` writes it at the end of every run |
 | `--cleanup <prefix>` | GET, and DELETE with `--apply` | The janitor. Dry run lists what would be deleted. `--apply` deletes after a typed confirmation. The prefix must start with `e2e-` |
 
 **The dry-run output** is the exact list of what `--apply` would do, from the same declarative phase table that `--apply` runs (a test makes every call of a fake run appear in the plan, 15.9). One line per item: `would: S2 owner POST /repos/<owner>/<run-repo>-tpl/generate`. It lists, for each phase: the REST calls (role, method, path template), the git operations (`git clone https://github.com/<owner>/<run-repo>.git` as `machine`, `git push` of `init/v0.0.1`, and so on), the template scripts that run with their arguments, the guards that apply, and the assertions. It ends with the totals (calls per role, git operations, scripts, assertions, expected API budget), the permission union each token needs (15.6), and `dry run: nothing was called and nothing was written. Run again with --apply.`
@@ -464,6 +466,51 @@ The run writes a **versioned JSON report** and a short human **summary**. Both a
 **Pseudonymisation** is in code: before a string is recorded, every login of the three accounts becomes `owner`, `approver`, or `machine`; every account id becomes `<id:role>`; the run repository names become `<run-repo>` and `<tpl>`; texts go through the existing `scrub` of the operator library (emails, IPv4 and IPv6, OCIDs, control characters). A final **leak check** looks for each real login, id, and token in the finished report and the summary and refuses to write a report that holds one (it writes the counts only). Free text is only the message of an expected failure and the first error of a failed assertion, at most 200 printable characters.
 
 **The summary** has one line per phase (`S6 init: pass 6/6, 412 s`), the totals, the template and platform versions, and `cleanup: verified yes`. **A record PR** (the PR that records the real run for T-16) gets counts and yes or no only: phases passed of total, assertions passed of total, cleanup verified, the platform tag, the template commit, the date, and the duration. It never gets a login, an id, a token, or a raw response.
+
+**The post-ready record (Q40).** After every `--apply`, whatever its result, the script writes `record.md` (mode 0600, in the run's directory) and prints it. `--record <run-id>` and `--record --last` render it again from the stored `report.json` with no network call and no token. It is the one text that is meant to leave the machine, and the approver posts it as a comment on the issue or PR that records the run, from their own account and their own workstation. **The script never posts:** it opens no socket for this, and a post from the credentialed process would need a write credential for this repository, which Q22 keeps out of the test.
+
+- **Built from typed fields only:** counts, `pass`, `fail`, `skip`, `yes`, `no`, the fixed phase names and assertion IDs of the phase tables, public version identifiers (the platform release tag and the two commit SHAs), the date, and durations. The first error of a failed assertion and the message of an expected failure are free text and are **not** in the record; a failed assertion appears by its ID, so the approver looks up its text in 15.7 and its contract item in 16.3. Any value outside the closed sets is replaced by `<withheld>` and the summary says so.
+- **Checked before it is written:** the leak check of the report runs over the record too (every login, id, and token; in a machine run also every value of the targets file). If it finds one, no record is written and the summary says `record withheld`. The record is ASCII only and at most 6 KiB.
+- **`report sha256`** is the hash of `report.json` on the machine, so the approver can show later that the record matches the report that stayed there. A hash reveals nothing about the content.
+
+An **illustration** (invented numbers; `<...>` marks a value the run fills in; a machine run adds the `targets` line):
+
+```text
+E2E record (e2e-record/1)
+result: pass
+run: e2e-<8 characters>
+date (UTC): 2026-12-03
+duration: 1493 s
+platform release tag: v<MAJOR>.<MINOR>.<PATCH>
+platform commit: <40 hex>
+template pinned commit: <40 hex>
+phases: 13 of 13 passed
+assertions: 84 of 84 passed, 0 failed, 0 skipped
+cleanup verified: yes
+difference from baseline after reset: none
+
+phase | result | assertions | seconds
+S0 Preflight | pass | 9/9 | 14
+S1 Template copy | pass | 6/6 | 21
+S2 Generation | pass | 4/4 | 18
+S3 Settings | pass | 5/5 | 9
+S4 Collaborators | pass | 8/8 | 31
+S5 Init run and rulesets | pass | 11/11 | 96
+S6 Init PR | pass | 7/7 | 402
+S7 Change PR with a known violation | pass | 6/6 | 355
+S8 Review round | pass | 9/9 | 118
+S9 Second release and sync PR | pass | 10/10 | 301
+S10 After the merge | pass | 3/3 | 22
+S11 Cleanup | pass | 4/4 | 29
+S12 Restore and compare | pass | 2/2 | 8
+
+failed assertions: none
+unsupported keys (names only): none
+targets (machine run): lab pass 31/31, operator pass 22/22, wsl skipped (pending CR-88)
+report sha256: <64 hex>
+```
+
+A failed run gives the same record with `result: fail`, `failed assertions: S6.3, S7.1` (IDs only), and `cleanup verified: yes` or `no`. The record states nothing but counts, versions, and IDs, so it is safe to post as it is; the approver still reads it before posting.
 
 ### 15.9 Tests of the tooling, without GitHub
 
@@ -601,7 +648,7 @@ A privileged fact script reports a closed list of keys, each a boolean, a count,
 
 ### 16.8 The report, extended
 
-The report keeps `e2e-report/1` for a GitHub-only run. A run with machine suites writes `e2e-report/2`, which adds: `targets[]` (alias, kind, installed release tag, marker verified yes or no), `acceptance[]` (assertions `A.<suite>.<n>` with the contract item, result, and facts), `provisioning` (counts by kind), `reset` (the level, the items removed, the differences from the baseline, the result), and `facts.machines` (the `e2e-facts/1` documents). The pseudonymisation of 15.8 is extended: host names, user names, addresses, key fingerprints, and paths under a home directory become the target aliases or counts, and the final leak check also looks for every value of the targets file. The report is written to the controller's output directory (mode 0700).
+The report keeps `e2e-report/1` for a GitHub-only run. A run with machine suites writes `e2e-report/2`, which adds: `targets[]` (alias, kind, installed release tag, marker verified yes or no), `acceptance[]` (assertions `A.<suite>.<n>` with the contract item, result, and facts), `provisioning` (counts by kind), `reset` (the level, the items removed, the differences from the baseline, the result), and `facts.machines` (the `e2e-facts/1` documents). The pseudonymisation of 15.8 is extended: host names, user names, addresses, key fingerprints, and paths under a home directory become the target aliases or counts, and the final leak check also looks for every value of the targets file. The report is written to the controller's output directory (mode 0700). The post-ready record of 15.8 (Q40) is written there too: for a machine run it adds one `targets` line (suite, result, and counts per alias) and lists failed assertions by ID, and the leak check also covers it. The controller never posts it.
 
 ### 16.9 Tests of the tooling, without machines
 

@@ -159,11 +159,19 @@ curl -fsS "https://api.github.com/users/<test-owner>/repos?per_page=100" | pytho
 
 **Result:** `0`. A different number: section 5.1. You can also open the owner's repository list in the browser: it must be empty of `e2e-` names.
 
-### 2.8 Record the result (approver, with Claude Code)
+### 2.8 Post the record (approver)
 
-Give Claude Code the lines of the summary that carry counts and yes or no, for the PR that records the run (design 15.8): phases passed of total, assertions passed of total, `cleanup: verified yes`, the platform release tag, the template commit, the date, and the duration. Nothing else.
+The script has already written the **record** (`record.md` in the run's directory, also printed at the end; design 15.8, Q40). If you need it again, `operator-run <platform-project> scripts/operator/e2e --record --last` prints it with no token and no network call. It holds counts, yes or no, the platform release tag, two commit SHAs, the date, the duration, and assertion IDs. It does not hold a login, an id, a token, an address, or any free text.
 
-**Result:** the record PR has those lines and no login, id, token, or raw output.
+1. Read it. If the summary says `record withheld` instead, the script found something that must not leave the machine: do not post anything, and tell Claude Code in words (no value).
+2. Post it yourself, from your own workstation and account, as a comment on the issue or PR that records the run: paste it in the browser as a code block, or save it as a file on your workstation and run the command below. The script never posts, and the operator machine holds no credential for this repository.
+3. Keep `report.json` on the machine: the record's last line is its hash.
+
+```bash
+gh issue comment <issue-number> --repo <owner>/<repo> --body-file <record-file>
+```
+
+**Result:** the issue or PR has the record, and it holds no login, id, token, or raw output.
 
 ## 3. Periodic
 
@@ -283,9 +291,9 @@ lab_admin = { name = "<account>", key = "<path-to-test-key>" }
 | 3 | Run `--preflight` (read-only) | Every marker verified, role and ID equal to the targets file; baselines recorded; the GitHub baseline clean |
 | 4 | Run `--apply` and type the run ID the dry run printed. Type the three test tokens and the key passphrases at the prompts | The summary: suites passed of total, reset verified yes or no |
 | 5 | Revoke the three tokens in the browser (section 2.6) | |
-| 6 | Read the report: failures by assertion ID with the contract item; the reset's differences by name | Paste only the summary (it holds counts, yes or no, and aliases) |
+| 6 | Read the report: failures by assertion ID with the contract item; the reset's differences by name | The record (section 2.8): it holds counts, yes or no, versions, assertion IDs, and aliases |
 | 7 | If the reset left a difference or the ledger is open: section 6.7 | |
-| 8 | Record the result with Claude Code, counts and yes or no only (T-48). If Q39 is option A, tick the CR-57 approver checks from the report | |
+| 8 | Post the record as in section 2.8 (T-48, T-49). If Q39 is option A, tick the CR-57 approver checks from the report | |
 
 ### 6.7 Recovery on the machine side
 

@@ -69,6 +69,8 @@ Starts when the amending design PR is merged and Q23 to Q27 are decided; the row
 | 18 | this repository | `e2e-machine-runbook` | Section 6 of [e2e-manual-procedure.md](e2e-manual-procedure.md) corrected against the code and merged into `docs/operations/e2e.md`; the controller, the markers, and the test instances in `docs/operations/operator.md` and `docs/operations/ai-host.md`; the index row in `docs/README.md` | PR 17 | The procedure of T-48 |
 | 19 | this repository | `e2e-wsl` | The `wsl` suite, written after CR-88 is merged: its marker, catalogue entries, and assertions replace the `skip` of PR 15; the channel as CR-88 and Q37 decide | CR-88 merged; Q37 decided | T-46 (suite), and the WSL items of CR-88 |
 
+The post-ready record (Q40, T-49) is part of PR 11 (renderer, closed vocabulary, and the leak check over it), PR 12 (`--record` and the write at the end of `--apply`), and PR 17 (the machine line). The approver posts it by hand (manual procedure 2.8); no row adds a post.
+
 Checklist of every PR above: the checklist of section 2.
 
 ### User-only actions of the end-to-end run
@@ -78,7 +80,7 @@ Checklist of every PR above: the checklist of section 2.
 | Before PR 10 | Decide Q23 to Q27. Check GitHub's terms on additional accounts (Q26); if the answer is no, stop and choose the fallback (design 15.6) |
 | After PR 13 | Create and secure the three test accounts (manual procedure, sections 0 and 1.1) |
 | After PR 14 | Create a release tag of this repository that contains the e2e script. The operator admin installs it (manual procedure, section 1.2) and the operator user checks `operator-check` |
-| First real run | Per run: create the three tokens, read the dry run, run `--preflight` and `--apply`, read the report, revoke the tokens, confirm that no `e2e-` repository remains, and record the counts and yes or no (manual procedure, section 2). This is T-36 |
+| First real run | Per run: create the three tokens, read the dry run, run `--preflight` and `--apply`, read the report, revoke the tokens, confirm that no `e2e-` repository remains, and post the record (manual procedure, section 2 and 2.8). This is T-36 |
 | After the first green run | If Q24 is option 3: do the three manual checks of the procedure (section 4), then T-16 (b) is closed together with T-36. Close the held `0.1.1` release PR of the template unmerged unless a real `0.1.1` is wanted on its own merits |
 | Before PR 15 | Decide Q32 to Q39. Say which reset tools you can offer (Q35) and how WSL access is provided (Q37) |
 | Before the first machine run | Provide the test instances and the controller (a test lab, a test operator machine, a test WSL); build the instances with the current profiles; create the markers, the test-only keys (never valid on a production machine), and the sudoers entries for the installed privileged scripts; write the targets file outside any repository (manual procedure, section 6). The operator admin and the lab admin do the root steps; Claude Code does none of them |
