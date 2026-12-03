@@ -37,9 +37,11 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; ba
 | [CR-18](cr/CR-18/README.md) | Operator tier: reviewed scripts for credentialed tasks (facts, GitHub setup) | PRs 1 to 5 and 7a merged; the rest is carried by ADR-012 and ADR-011; to be closed by the approver (CR-57 step U-1) |
 | [CR-21](cr/CR-21/README.md) | ADR-003 rule PC-8: operator script review section | Implemented |
 | [CR-39](cr/CR-39/README.md) | Software template design (ADR-008) | Design merged |
+| [CR-9002](cr/CR-9002/README.md) | Automated new-project initiation: one operator command for repository, settings, rulesets, lab setup, init PR prompt, facts (placeholder number, no issue yet) | Design, draft |
 | [CR-43](cr/CR-43/README.md) | Security and CI baseline design (ADR-009) | Design merged; nothing implemented |
 | [CR-45](cr/CR-45/README.md) | Token optimisation and metrics design (ADR-010) | Design merged; nothing implemented |
 | [CR-57](cr/CR-57/README.md) | Platform-agnostic AI workflow platform: per-project AI labs reached through Claude Desktop SSH sessions, a separate operator machine, no cloud provisioning | Design merged (PR 58); implementation PRs 0 to 10 and 4a merged (PR 10 is #76; issue #57 closed), rename follow-up merged (#77, #78) |
+| [CR-88](cr/CR-88/README.md) | WSL as a second AI lab host next to the SSH-connected VM: lab contract, lab setup, checks, and manual procedure adapted to WSL | Design draft; decisions taken (review of 2026-11-30); nothing implemented |
 
 ## Operations
 
