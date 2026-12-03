@@ -108,9 +108,9 @@ This manual covers the SSH-connected AI lab. A WSL-connected AI lab is planned a
    is every repository `<bot>` collaborates on, so the collaborator list is the allowlist (ADR-001, AC1-1). Section 7.1 covers expiry.
 3. **Token T3** (read-only, fine-grained, one day): used only for the allowlist audit in [new-project.md](new-project.md) step 6. Claude Code never
    sees it. Token T2 belongs to the platform's own `github-setup` and is not used by a project.
-4. **The AI lab**: one fresh lab per project. The lab admin sets it up ([lab.md](lab.md) sections 2 and 3, [new-project.md](new-project.md) step 2),
-   you run the token step and the lab check ([lab.md](lab.md) section 4), and you run the two-prompt probe once
-   ([new-project.md](new-project.md#the-two-prompt-probe)). Do not start before `lab-check` prints no `FAIL`. This manual does not repeat those steps.
+4. **The AI lab**: one fresh lab per project, set up by the lab admin before step 3.1 ([lab.md](lab.md) sections 2 and 3, [new-project.md](new-project.md) step 2).
+   Step 3.1 and step 3.7 only need a plain-terminal login on it. The token step, the lab check, and the two-prompt probe are step 3.6, and step 3.8 does not
+   start before `lab-check` prints no `FAIL`. This manual does not repeat the lab steps.
 5. **The preset commit.** The preset is `preset.toml`, `docs/PLATFORM.md`, and `.claude/deny.platform.txt` of this repository. Copy them from a
    merged commit at or after the one that moved the CI pin of the preset check to the template tag `v0.1.0`; the commit this manual was
    verified at is in section 9. The preset describes a public repository on amd64.
@@ -195,12 +195,13 @@ Result: the platform change PR is merged by the approver.
 
 Result: three labels exist (count).
 
-### 3.6 Check the lab (user)
+### 3.6 Token step, lab check, and probe (user)
 
-`/usr/local/bin/lab-check` prints no `FAIL`, and the two-prompt probe has run once on this lab ([new-project.md](new-project.md) steps 2 and 3).
-If the project has a package list or download tools, [lab.md](lab.md) section 5 comes before the next step.
+As item 4 of section 2 says: as the AI user in a plain SSH terminal run `/usr/local/bin/token-step`, then `/usr/local/bin/lab-check` ([lab.md](lab.md) section 4;
+[new-project.md](new-project.md) step 3), then run the two-prompt probe once ([new-project.md](new-project.md#the-two-prompt-probe)). If the project has a package list
+or download tools, [lab.md](lab.md) section 5 comes before step 3.8.
 
-Result: no `FAIL` (yes or no).
+Result: `lab-check` prints no `FAIL`, every `WARN` is read, and the probe ran (yes or no each).
 
 ### 3.7 Prepare the preset copy (user, on the AI lab)
 
