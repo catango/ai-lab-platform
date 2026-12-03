@@ -143,9 +143,10 @@ for u in ssh.service ssh.socket; do
   say "OI-3: $u enabled=$(systemctl is-enabled "$u" 2>/dev/null || true) active=$(systemctl is-active "$u" 2>/dev/null || true)"
 done
 say "OI-3: listeners on port 22: $(awk 'FNR > 1 && $4 == "0A" && ($2 ~ /:0016$/) {n++} END {print n+0}' /proc/net/tcp /proc/net/tcp6 2>/dev/null)"
-# Any listening TCP socket not bound to a loopback address: 127.0.0.0/8 (the resolver stub on 127.0.0.53 is
-# one), ::1, and the IPv4-mapped 127.0.0.0/8 form. /proc/net/tcp holds addresses as little-endian hex, so
-# 127.x.y.z ends in 7F; the checks use substr() because older mawk lacks regular-expression repetition.
+# Any listening TCP socket not bound to a loopback address: the whole IPv4 loopback block (first octet 127;
+# the resolver stub of systemd-resolved is one), ::1, and the IPv4-mapped form of the block. /proc/net/tcp
+# holds addresses as little-endian hex, so an address with first octet 127 ends in 7F; the checks use substr()
+# because older mawk lacks regular-expression repetition.
 nonloop_ports=""
 nonloop_n=0
 while read -r h; do
