@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Issue | **Placeholder 9002.** No GitHub issue exists for this change request and the task forbade creating one. The approver supplies the real number `<n>` (see "Numbering") |
+| Issue | **Placeholder 9002.** No GitHub issue exists for this change request: opening the CR issue is the approver's step (ADR-003, the `cr.md` issue template), so this design uses a placeholder number. The approver supplies the real number `<n>` (see "Numbering") |
 | Class | 3 (it adds a credentialed operator script, a new token use on the operator machine, and an SSH route from the operator machine to a lab; it touches ADR-001, ADR-011, ADR-012) |
 | Status | Design, draft. Nothing is implemented; no ADR text, script, Ansible role, test, workflow, or runbook is changed. Nothing was run, and no GitHub repository, token, AI lab, or operator machine was reached |
 | ADR | Builds on [ADR-001](../../adr/ADR-001-trust-model-and-execution.md), [ADR-003](../../adr/ADR-003-pr-centric-workflow.md), [ADR-009](../../adr/ADR-009-security-and-ci-baseline.md), [ADR-011](../../adr/ADR-011-operator-tier.md), [ADR-012](../../adr/ADR-012-host-model.md). It would **amend** ADR-012 (OC-1 reading, decision 3 key placement) and ADR-001 (credential matrix) **by proposal only**, if the approver chooses the SSH adapter (decision ND-4) |

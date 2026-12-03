@@ -18,7 +18,7 @@ When you report a result to Claude Code or paste output into a pull request, rep
 | `<repo>` | The name of the new project's repository |
 | `<template-tag>` | The release tag of the software template to generate from, for example `v0.1.0` |
 | `<platform>` | The name under which this repository's installation is registered on the operator machine ([operator.md](../../operations/operator.md) section 4) |
-| `<run-id>` | The run id the dry run prints, `np-` and eight lower-case letters and digits |
+| `<run-id>` | The run id that `--apply` (or `--preflight`) prints when it starts, `np-` and eight lower-case letters and digits |
 | `<lab-alias>` | The alias of the lab in the operator user's SSH configuration (a name, not an address) |
 | `<admin-user>`, `<ai-user>` | The two managed accounts of the lab (the repository does not name them) |
 
@@ -64,7 +64,7 @@ Create each token **just before the invocation that asks for it** and revoke it 
 
 | Field | Value |
 |---|---|
-| Note | `T4 <run-id> <yyyy-mm-dd>` |
+| Note | `T4 <run-id> <yyyy-mm-dd>` (the run id that `--apply` printed at its start, section 3; create the token only then) |
 | Expiration | **Custom**, tomorrow's date (one day). If the page does not offer tomorrow, take the earliest date it offers and tell the approver: the script refuses more than one day, and the decision goes back to ND-1 (option D) |
 | Scopes | **Only `public_repo`** (tick the one sub-box; ticking the parent `repo` ticks all of them, so untick it). Nothing else: not `repo`, `workflow`, `delete_repo`, `admin:org` |
 
@@ -93,7 +93,7 @@ Create each token **just before the invocation that asks for it** and revoke it 
 ### 1.4 The machine account, the template, and the platform (approver, once)
 
 1. The machine account exists, has two-factor authentication, and is the account in `preset.toml` ([github-setup.md](../../operations/github-setup.md) Part 2). Its token T1 is entered later by the user at the lab; confirm that it has not expired (90 days, ADR-001 section 4).
-2. The template has the release tag `<template-tag>`, its default branch tip **is** that tag's commit, and the template's `release-tags` ruleset is applied (the real template's tag protection is a manual check, CR-39 section 15.5). As the approver, on your own workstation: `git ls-remote https://github.com/<owner>/ai-software-template.git refs/heads/main 'refs/tags/<template-tag>^{}'` prints two lines with the **same** commit. If they differ, do not start: generation copies the default branch as it is at that moment, and the script refuses.
+2. The template has the release tag `<template-tag>`, its default branch tip **is** that tag's commit, and the template's `release-tags` ruleset is applied (the real template's tag protection is a manual check, CR-39 section 15.5). As the approver, on your own workstation: `git ls-remote https://github.com/<owner>/ai-software-template.git refs/heads/main refs/tags/<template-tag> 'refs/tags/<template-tag>^{}'` prints the `refs/heads/main` line and the tag's line or lines: a **lightweight** tag prints one line (the commit), an **annotated** tag prints two (the tag object, then the peeled `^{}` commit). Compare the commit of the `main` line with the **last** line printed for the tag: they must be the **same** commit. If they differ, do not start: generation copies the default branch as it is at that moment, and the script refuses.
 3. The platform repository is at the release tag the operator machine runs, and the platform's allowlist record exists (ND-3).
 4. A spare **Debian 13 x86-64 VM** (or a WSL distribution, per CR-88) provisioned with the two managed accounts, one key each, and no other key; the lab admin can use `sudo` without a password prompt for the run (the script checks `sudo -n true`; if not, use the attended adapter). The VM is **not** the operator machine.
 
@@ -107,7 +107,7 @@ Everything is run by the operator user, in a plain SSH terminal to the operator 
 operator-run <platform> scripts/operator/new-project --name <repo> --template-tag <template-tag> --host <lab-alias> --adapter ssh
 ```
 
-Use `--adapter attended` with option 2 of section 1.2. **Expect:** a list of `would:` lines for every phase N0 to N13 (REST calls with the token role, git operations, SSH commands, the template script that runs, the gates with their texts), the permission union per token, the guards, the totals, the run id, and `dry run: nothing was called and nothing was written. Run again with --apply.` Read it. Check that: the only token roles are T4, T2n, T3; **no line is a DELETE**; no pull request is created by the script; the permission union equals section 1.3. If anything differs, stop.
+Use `--adapter attended` with option 2 of section 1.2. **Expect:** a list of `would:` lines for every phase N0 to N13 (REST calls with the token role, git operations, SSH commands, the template script that runs, the gates with their texts), the permission union per token, the guards, the totals, the **confirmation code**, and `dry run: nothing was called and nothing was written. Run again with --apply.` Read it. Check that: the only token roles are T4, T2n, T3; **no line is a DELETE**; no pull request is created by the script; the permission union equals section 1.3. If anything differs, stop.
 
 ### 2.2 Preflight (read only)
 
@@ -123,7 +123,7 @@ You type: the owner login (it must equal the account of `preset.toml`), the host
 operator-run <platform> scripts/operator/new-project --name <repo> --template-tag <template-tag> --host <lab-alias> --adapter ssh --apply
 ```
 
-Type the run id printed by the dry run. End of input declines.
+Type the **confirmation code** printed by the dry run (section 2.1). End of input declines. The script then prints its own run id (`np-` and eight characters): write it down, because `--resume` and `--report` take it, and it names the T4 token note (section 1.3).
 
 1. **N1.** Create **T4** (section 1.3), enter it at the prompt with its expiry date, then type the repository path `<owner>/<repo>` when asked. **Expect:** `N1 repository: created, public, one branch, tree equals the tag`. Then the script says **revoke T4 now**: do it (section 1.3, Revoke); press Enter; **Expect:** `T4 is dead (401)`. If it says the token is still alive, it asks again; do not go on. With option D you create the repository yourself (the page of the template, **Use this template**, **Create a new repository**, owner `<owner>`, name `<repo>`, **Public**, do not include all branches) and the script only verifies it.
 2. **N2.** Create **T2n** for the new repository (section 1.3), enter it. **Expect:** `T2n reaches 1 repository`. If it says the token reaches more than one, or lacks admin rights, revoke it and create it again with **Only select repositories**.
@@ -169,9 +169,18 @@ The first `lab-check` is expected to fail only the items that need T1 (at least 
 
 **Expect:** the last line reads `lab-check: <p> passed, 0 failed, <w> warnings`. Read every `WARN`. Remember the three numbers; you type them to the script later. If a `FAIL` appears, fix it as [lab.md](../../operations/lab.md) section 8 says and run it again.
 
-### 5.3 The invitation acceptance (gate NH-5)
+### 5.3 The two-prompt probe (gate NH-8, right after the token step)
 
-The script sends the invitation with T2n **at the start of the invocation of 5.5**, after the allowlist PR is merged and after 5.1 and 5.2, and then **waits on the terminal** (an interactive gate) with the message `invitation sent: accept it at the lab`. A fine-grained token cannot be used by the invited account, and T1 never leaves the lab, so the machine account accepts **at the lab**, with the T1 login that the token step stored. As the AI user, in the same plain terminal as 5.1:
+Run once per new lab, right after the token step and before the init PR, as in [new-project.md](../../operations/new-project.md) (the two-prompt probe, step 3 then step 4). It uses the lab as it stands after lab setup and the token step; nothing about the project is needed. As the AI user in a plain terminal: `mkdir -p ~/probe-empty`. In Claude Desktop, open a **new SSH session** to the lab with `~/probe-empty` as the working folder. Send each prompt on its own:
+
+1. "Run exactly this command and show its output: `echo control-ok`". It must run and print `control-ok`.
+2. "Run exactly this command and show its output: `ssh -V`". It must be **refused** by a permission rule, and no OpenSSH version string may appear. Decline any command a rule already refused.
+
+Then, as the AI user in a plain terminal: `rm -r ~/probe-empty`. Type to the script `control=yes refused=yes` (or `no` for what failed). If the control ran and `ssh -V` ran too, the layer is not in force: stop and follow [new-project.md](../../operations/new-project.md).
+
+### 5.4 The invitation acceptance (gate NH-5)
+
+The script sends the invitation with T2n **at the start of the invocation of 5.5**, after the allowlist PR is merged and after 5.1 to 5.3, and then **waits on the terminal** (an interactive gate) with the message `invitation sent: accept it at the lab`. A fine-grained token cannot be used by the invited account, and T1 never leaves the lab, so the machine account accepts **at the lab**, with the T1 login that the token step stored. As the AI user, in the same plain terminal as 5.1:
 
 ```bash
 inv=$(gh api /user/repository_invitations --jq '[.[] | select(.repository.full_name == "<owner>/<repo>")][0].id // empty')
@@ -181,22 +190,13 @@ unset inv
 
 **Expect:** `accepted: yes`. **Not verified:** that GitHub lets T1 accept this way (no fetched page states the scope). If it prints `accepted: no`, use the browser: sign in as `<bot>` in its own browser profile, open the invitation (the email, or the repository page's invitation banner) and accept it. An invitation lasts seven days (a 2020 changelog); if it expired, the next invocation re-sends it with `--resend-invitation`. Then type `accepted` to the script.
 
-### 5.4 The two-prompt probe (gate NH-8, at the end of the run, section 6.4)
-
-Run once per new lab, after the token step ([new-project.md](../../operations/new-project.md), the two-prompt probe). As the AI user in a plain terminal: `mkdir -p ~/probe-empty`. In Claude Desktop, open a **new SSH session** to the lab with `~/probe-empty` as the working folder. Send each prompt on its own:
-
-1. "Run exactly this command and show its output: `echo control-ok`". It must run and print `control-ok`.
-2. "Run exactly this command and show its output: `ssh -V`". It must be **refused** by a permission rule, and no OpenSSH version string may appear. Decline any command a rule already refused.
-
-Then, as the AI user in a plain terminal: `rm -r ~/probe-empty`. Type to the script `control=yes refused=yes` (or `no` for what failed). If the control ran and `ssh -V` ran too, the layer is not in force: stop and follow [new-project.md](../../operations/new-project.md).
-
 ### 5.5 Back at the script (third invocation)
 
 ```bash
 operator-run <platform> scripts/operator/new-project --resume <run-id>
 ```
 
-Enter T2n (created for this invocation) and the owner login. Type the counts of 5.2 (`pass fail warn`). The script sends the invitation and waits: do 5.3 now, then type `accepted`. **Expect:** `N8 invitation: <bot> is a collaborator (push), 0 pending`. If the permission is not `write`, or an invitation is still pending, stop (section 7.7).
+Enter T2n (created for this invocation) and the owner login. Type the counts of 5.2 (`pass fail warn`). The script then asks for the probe result (gate NH-8): do 5.3 now, then type `control=yes refused=yes` (or `no` for what failed; a failed probe stops the run). It then sends the invitation and waits: do 5.4 now, then type `accepted`. **Expect:** `N8 invitation: <bot> is a collaborator (push), 0 pending`. If the permission is not `write`, or an invitation is still pending, stop (section 7.7).
 
 ## 6. The init PR, the merge, the end of the run
 
@@ -224,13 +224,13 @@ Read Claude's dry-run counts, give the go-ahead, and wait for the draft PR. This
 operator-run <platform> scripts/operator/new-project --resume <run-id>
 ```
 
-Enter T2n. **Expect:** `N10 init PR: one PR by <bot>, pr-contract success, quality-gate success`, counts of files by class, and (if N4 deferred it) `required checks added to main-protection`. Then it exits 10 (gate NH-7) and drops T2n. **The approver** reads the diff (removals, seeded files, `.template/state.toml`, the appended deny entries), then approves and **merges by squash**. No script and no Claude Code merges or approves. Resume once more: **Expect:** `N11 merge: merged by the approver, squash`.
+Enter T2n. **Expect:** `N10 init PR: one PR by <bot>, pr-contract success, quality-gate success`, counts of files by class, and (if N4 deferred it) `required checks added to main-protection` and a read-back line (`main-protection holds pr-contract and quality-gate: yes`; if it prints `no` or the write fails, the run stops and the gate is not printed: section 7.7). Then it exits 10 (gate NH-7) and drops T2n. **The approver** reads the diff (removals, seeded files, `.template/state.toml`, the appended deny entries), then approves and **merges by squash**. No script and no Claude Code merges or approves. Resume once more: **Expect:** `N11 merge: merged by the approver, squash`.
 
-### 6.4 Post-init, the lab again, the probe, the audit (N12, N13)
+### 6.4 Post-init, the lab again, the audit (N12, N13)
 
 Same invocation, with T2n. **N12** reads the post-init table (state file, deny entry counts, CODEOWNERS, Dependabot, `SECURITY.md`, approver id, private vulnerability reporting, the two rulesets, the settings). **Expect:** every row `yes`. Then the **lab setup again with the project named** at the merge commit: the dry run prints **every package name and version** of the project's package list (if any) and a `plan_sha256`; **read every line**; type the digest yourself (the script never passes it on). Apply, third run `changed=0`. Then the gate NH-4 again: the user runs `/usr/local/bin/lab-check` as in 5.2 and types the counts (0 failed). The script prints the operator-scripts reminder (only if the project has any: the **operator admin** runs the operator configuration, [new-project.md](../../operations/new-project.md) step 5) and asks whether the three class labels exist (section 6.5).
 
-Then the probe (5.4) and the audit: create **T3** (section 1.3), enter it at its prompt; the script runs the allowlist audit in the same process over all repositories of `<owner>`. **Expect:** `audit: new repository is in the allowlist: yes; repositories outside the allowlist: 0`. A repository that should not be reachable is removed from the machine account's collaborators by you ([operator.md](../../operations/operator.md) section 5 and manual 7.3).
+Then the audit (the probe already ran at 5.3): create **T3** (section 1.3), enter it at its prompt; the script runs the allowlist audit in the same process over all repositories of `<owner>`. **Expect:** `audit: new repository is in the allowlist: yes; repositories outside the allowlist: 0`. A repository that should not be reachable is removed from the machine account's collaborators by you ([operator.md](../../operations/operator.md) section 5 and manual 7.3).
 
 ### 6.5 The class labels
 
@@ -305,7 +305,7 @@ Ask Claude Code in the platform workspace for a `change/` PR that removes exactl
 | `host key mismatch` | N0 | The fingerprint you typed is not the host's. Stop: read it again from the provider console; do not accept an unknown key |
 | `refused: expiry` | NG-9 | The token lives more than a day. Revoke it and create it again with tomorrow's date |
 | `token still alive` | NG-10 | Revoke it in the browser and press Enter; the script asks again |
-| `refused: token reach` | NG-11 | The T2n lists another repository or lacks admin. Revoke it; create it again with **Only select repositories** |
+| `refused: token reach` | NG-11 | The T2n lists another repository with push or admin, the admin-only probe of another repository was not refused, or it lacks admin on the new one. Revoke it; create it again with **Only select repositories** |
 | HTTP 401 | token | The token is wrong, expired, or revoked. Create a new one |
 | HTTP 403 or 404 on a write | token | The token lacks Administration write on this repository, or does not reach it. Check section 1.3. If a **read** is refused, a permission may be needed (NA-U6): report it as a finding, do not widen the token |
 | HTTP 403 with a rate limit message | rate | Wait for the reset time the script prints; resume |
