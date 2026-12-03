@@ -355,6 +355,9 @@ Use the start-cr Skill. Issue <n>, slug <slug>. Intake: <what to change and why,
    ```bash
    git switch -c design/CR-<n>-<slug> origin/<default branch>
    scripts/new-cr <n> <slug>
+   git add docs/cr/CR-<n>
+   git commit -m "<message>"
+   git push -u origin design/CR-<n>-<slug>
    scripts/pr-body design > <file>
    gh pr create --draft --body-file <file>
    ```
@@ -362,7 +365,8 @@ Use the start-cr Skill. Issue <n>, slug <slug>. Intake: <what to change and why,
    `scripts/new-cr` writes `docs/cr/CR-<n>/` with five files: `README.md`, `impact-analysis.md`, `design.md`, `acceptance-criteria.md`, and
    `implementation-plan.md`. It refuses a slug that is not lowercase letters, digits, and single hyphens (at most 40 characters), a number with
    a leading zero, and an existing directory (`already exists; nothing was overwritten`). `--dry-run` writes nothing. Claude Code fills the
-   skeleton from the intake text only, commits, and pushes.
+   skeleton from the intake text only, **commits and pushes the branch first**, and only then opens the draft PR: a branch with no commit ahead
+   of the base cannot be opened as a PR. `start-cr` lists the steps in that order.
 
 Result: the issue is labelled, and for class 3 a draft design PR exists.
 
@@ -417,13 +421,18 @@ Use the implement-approved-cr Skill. Issue <n>, design PR <d>, slug <slug>.
 scripts/cr-preflight <n> <d>
 git switch -c impl/CR-<n>-<slug> origin/<default branch>
 scripts/pr-body implementation > <file>
+git add <paths of the first piece of work>
+git commit -m "<message>"
+git push -u origin impl/CR-<n>-<slug>
 gh pr create --draft --body-file <file>
 ```
 
 The preflight checks what rule PC-3 checks. On a `FAIL PC-3: ...` line or a `refused`, Claude Code reports it and does not open a PR. On
 success it prints `Implements: #<n>`, `Design: #<d>`, and `branch: impl/CR-<n>-<slug>`. Claude Code puts the two lines at the top of the body,
 fills every section, and replaces the checklist between `<!-- checkpoint:start -->` and `<!-- checkpoint:end -->` with the plan rows (at most 20 lines of at
-most 120 characters). Then, for each item: work, commit, push, `scripts/pr-checkpoint tick <item>`. A CR with several implementation PRs runs each in its own
+most 120 characters) in the body file. **The first commit holds the first piece of the plan's work** (the first checklist item, or the part of it that is done): the branch
+is pushed, and only then is the draft PR opened. The `implement-approved-cr` Skill lists `gh pr create` at step 4 before any commit and push (finding F8). Then, for each
+further item: work, commit, push, `scripts/pr-checkpoint tick <item>`. A CR with several implementation PRs runs each in its own
 session; only the final one uses `Closes #<n>`.
 
 Result: a draft implementation PR with its checklist.
@@ -431,15 +440,21 @@ Result: a draft implementation PR with its checklist.
 ### 4.6 A class 1 or 2 change (Claude Code)
 
 ```text
-Make this change on a branch change/<n>-<slug>: <what and why>. Open a draft PR with scripts/pr-body change. Run the quality gate before
-each push, commit and push after each checklist item, and mark it ready when the checklist is done.
+Make this change on a branch change/<n>-<slug>: <what and why>. Commit the first piece of the change and push the branch, then open a draft PR with
+scripts/pr-body change. Run the quality gate before each push, commit and push after each checklist item, and mark it ready when the checklist is done.
 ```
 
 ```bash
 git switch -c change/<issue-or-short-id>-<slug> origin/<default branch>
 scripts/pr-body change > <file>
+git add <paths of the first piece of work>
+git commit -m "<message>"
+git push -u origin change/<issue-or-short-id>-<slug>
 gh pr create --draft --body-file <file>
 ```
+
+The first commit holds the first piece of the change; the branch is pushed before the draft PR is opened. The template's `CLAUDE.md` says "open a draft PR early" and no Skill
+covers a change PR, so nothing in the template says what comes first (finding F8).
 
 The change body needs Summary, Class (1 or 2 with a one-line reason), Acceptance criteria (class 1: `n/a: trivial change`), Validation,
 Architecture evidence, and Checkpoint. With the platform's preset every architecture has a runner, so the evidence section says
@@ -803,6 +818,7 @@ tag, and the refusals of a downgrade, an unknown tag, a dirty tree, the wrong br
 | F5 | No file of this repository holds the allowlist that the preset's second post-init action asks to update. |
 | F6 | `github-setup.md` A.1 says "Always suggest updating pull request branches" is On; CR-43 says Off. |
 | F7 | The template ships no CR issue form, although its manifest lists `.github/ISSUE_TEMPLATE/cr.md` as owned. |
+| F8 | The `implement-approved-cr` Skill opens the draft PR (step 4) before any commit and push of the new branch, and the template's `CLAUDE.md` workflow says "open a draft PR early" without saying a commit and push come first. `start-cr` has the right order. |
 
 **Not covered:** a WSL-connected AI lab. It is planned as a second lab host and will be added after its own design.
 
@@ -819,3 +835,4 @@ tag, and the refusals of a downgrade, an unknown tag, a dirty tree, the wrong br
 8. `gh api users/<approver> --jq .id` (section 3.11): the endpoint comes from a comment of `preset.toml`, and `--jq` from `gh api --help`; it was not run.
 9. The two routes of section 6.4 on a real project (they come from the template's `template-sync.md`).
 10. Operator-side removal on retirement (section 7.7), and what Claude Code shows when T1 has expired (section 7.1).
+11. That GitHub refuses a draft PR for a branch with no commit ahead of the base, and its exact message (section 4.2, 4.5, 4.6); F8 comes from a review of this manual and was not run.
