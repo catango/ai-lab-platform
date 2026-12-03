@@ -286,6 +286,10 @@ the first green run of the init PR (CR-43 section 8, "Order"). **Not verified:**
 test (the template's `manifest-and-config.md` point 2), so read the two rulesets back in **Settings**, **Rules** and report yes or no. It
 also differs from the table of CR-43 section 8 (finding F3).
 
+**Whether to add the rules the printed JSON lacks** (restrict deletions, linear history, no force pushes, approval of the most recent push, conversation resolution; for the tag
+ruleset, no force pushes) **is the approver's call.** This manual does not decide it. The approver writes the decision into the "Post-init actions" section of the init PR, which
+already records the rulesets and whether they are applied, and applies the rules chosen to the JSON before step 2 or in the browser afterwards.
+
 Result: two active rulesets, count read back (2).
 
 ### 3.10 Review and merge the init PR (approver)
@@ -311,6 +315,7 @@ Run them in the clone, on the default branch after the merge. Report yes or no, 
 | Dependabot | `./scripts/quality-gate.sh --only dependabot-config`, then the repository's Insights, Dependency graph, Dependabot | `PASS dependabot-config`; the page lists the `github-actions` entry for `/` (**Not verified:** the page) |
 | Vulnerability reporting | **Settings**, security settings; the **Security** tab | Enabled; "Report a vulnerability" is offered |
 | Approver ID | `gh api users/<approver> --jq .id` and `grep '^  approver_id:' config/project.yaml` | The two numbers are equal. Reviews are matched by this ID, not the login |
+| Rulesets as decided | **Settings**, **Rules**, **Rulesets**: open each of the two rulesets and compare every rule with the JSON of section 3.9 and with the approver's decision on F3 | Each rule the approver chose is on, none is on that they did not choose, and both are **Active** |
 | Whole gate | `./scripts/quality-gate.sh --strict` | `0 failed`, and no skipped check |
 
 Result: every row yes. A wrong `approver_id` makes `scripts/review-threads` ignore the approver's comments (section 8): fix it in a change PR.
