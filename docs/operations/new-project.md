@@ -9,6 +9,9 @@
 One project gets one AI lab, a disposable VM. Each step below has one owner and one result. Do them in order. Claude Code does only step 4,
 and only after the user has finished step 3.
 
+For the details of steps 1 and 4 and for everything after the setup (change requests, pull requests, the review round, template sync, maintenance), see
+[using-the-template.md](using-the-template.md).
+
 When you report a result to Claude Code or paste output into a pull request, report yes or no, counts, and sizes. Never paste
 addresses, account names, hostnames, keys, or tokens.
 
@@ -52,8 +55,8 @@ the copy.
 
 In Claude Desktop the user opens a new SSH session to the lab and asks Claude Code to clone the repository over HTTPS into `~/work` and
 run the `initialize-project` Skill of the template in that clone, with `--config` set to the copy of `preset.toml`. The Skill configures
-`config/project.yaml` (including the approver login), the labels, and the pull request templates, and **prints** the rulesets for the user
-to apply; it creates no repository, ruleset, collaborator, or setting. The change arrives as an init pull request by the machine account.
+`config/project.yaml` (including the approver login), the other seeded files, and `.template/state.toml`, and **prints** the rulesets for the user
+to apply; it creates no label, repository, ruleset, collaborator, or setting. The change arrives as an init pull request by the machine account.
 Claude Code never merges it; the approver does.
 
 Result: an init pull request, reviewed and merged by the approver, and the rulesets of step 1 applied.
