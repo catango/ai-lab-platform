@@ -85,7 +85,13 @@ wsl --list --online
 wsl --install -d Debian --name <distro> --location <install-dir> --no-launch
 ```
 
-**Expect:** the online list names "Debian GNU/Linux"; the install finishes and `<distro>` exists. **Check:** the combination of `--name`, `--location`, and `--no-launch` is documented for separate pages and is **Not verified** as a set. Run `wsl --install --help` if a flag is refused. If `--name` or `--location` is not accepted, use this fallback, which gives the same result with a tarball that holds no credential:
+**Expect:** the online list names "Debian GNU/Linux"; the install finishes and `<distro>` exists. **Check:** the combination of `--name`, `--location`, and `--no-launch` is documented for separate pages and is **Not verified** as a set. Run `wsl --install --help` if a flag is refused. If `--name` or `--location` is not accepted, use this fallback, which gives the same result with a tarball that holds no credential. **It registers the name `Debian` and later unregisters it, so it may only run when no distribution named `Debian` exists.** Check first:
+
+```powershell
+wsl --list --quiet
+```
+
+**If `Debian` is listed, stop: do not run the fallback.** That distribution may hold work and credentials (the approver's own test distribution was installed as `Debian`): `wsl --install -d Debian` would report it as already installed, `wsl --export` would copy its content to a Windows disk, and `wsl --unregister Debian` would delete it for good. Report to the approver; the owner may remove an old `Debian` only by their own decision after checking that it holds nothing they need, outside this procedure. If `Debian` is not listed, run:
 
 ```powershell
 wsl --install -d Debian --no-launch
@@ -95,7 +101,7 @@ wsl --import <distro> <install-dir> <export-file> --version 2
 Remove-Item <export-file>
 ```
 
-**Expect (fallback):** `wsl --import` prints the usual completion text, and `<export-file>` is deleted. An imported distribution starts as root (WF-28); that is fixed by lab setup in part 3. Report to the approver which of the two ways was needed.
+**Rule for every `wsl --unregister` in this procedure:** it is run only on a name this procedure just created: `Debian` here, after the listing above showed it free and the install just registered it, and `<distro>` (the lab's own name from 1.4) in part 8. Never on another name. **Expect (fallback):** `wsl --import` prints the usual completion text, `<export-file>` is deleted, and `wsl --list --quiet` no longer lists `Debian`. An imported distribution starts as root (WF-28); that is fixed by lab setup in part 3. Report to the approver which of the two ways was needed.
 
 ### 1.5 List the distributions
 
@@ -103,7 +109,7 @@ Remove-Item <export-file>
 wsl --list --verbose
 ```
 
-**Expect:** `<distro>` with VERSION `2`. Any other distribution on the account is named in the P-7 answer: its interop is on by default, so it is inside the lab's trust boundary (WT-2). An unused distribution is removed with `wsl --unregister <name>` after the owner has checked that it holds nothing they need; that command is permanent.
+**Expect:** `<distro>` with VERSION `2`. Any other distribution on the account is named in the P-7 answer: its interop is on by default, so it is inside the lab's trust boundary (WT-2). An unused distribution is not part of this procedure; if the owner removes one with `wsl --unregister <name>` after checking that it holds nothing they need, that is the owner's own decision, and the command is permanent.
 
 ## 2. Create the two accounts (Windows owner as root)
 
@@ -201,13 +207,13 @@ ps -p 1 -o comm=
 ls -A /mnt
 command -v cmd.exe powershell.exe wsl.exe
 ls /proc/sys/fs/binfmt_misc
-cat /proc/sys/fs/binfmt_misc/WSLInterop
+for f in /proc/sys/fs/binfmt_misc/*; do echo "== ${f##*/}"; cat "$f"; done
 echo "$PATH"
 findmnt -n -o FSTYPE -T "$HOME"
 cat /etc/wsl.conf
 ```
 
-**Expect:** `systemd` as process 1; `/mnt` empty or holding only `/mnt/wsl` (a `tmpfs`, as the approver's test saw); no Windows program found; the `WSLInterop` entry in `binfmt_misc` is absent or its state is `disabled` (**not** merely unregistered: the approver's test saw the entry registered and `enabled` with `[interop] enabled=false`; the unit that disables it at boot comes with phase 2, so in 3.4, before phase 2, `enabled` is expected and is recorded; after 3.5 it must read `disabled`); no `/mnt/` element in `PATH`; the file system of the home is `ext4`; `wsl.conf` equals the canonical content with `<ai-user>`. **Record for WA-U1:** the exact `binfmt_misc` entries, the list of mounts (`findmnt -A`, counts and types only), and the environment variable names that begin with `WSL`, because plan PR W3 fixes the lab check's signs to them. If any expectation fails, stop: the isolation is not in force and no tool or token may be placed.
+**Expect:** `systemd` as process 1; `/mnt` empty or holding only `/mnt/wsl` (a `tmpfs`, as the approver's test saw); no Windows program found; every `binfmt_misc` entry that names the interop interpreter (the `WSLInterop` entry and any other entry whose `interpreter` line is `/init`; whether WSL registers a second, late entry on a distribution with systemd is **Not verified**, so read them all) is absent or its state is `disabled` (**not** merely unregistered: the approver's test saw the entry registered and `enabled` with `[interop] enabled=false`; the unit that disables the entries comes with phase 2, so in 3.4, before phase 2, `enabled` is expected and is recorded; after 3.5 it must read `disabled`, and it must still read `disabled` after the restart of 3.5a); no `/mnt/` element in `PATH`; the file system of the home is `ext4`; `wsl.conf` equals the canonical content with `<ai-user>`. **Record for WA-U1:** the exact `binfmt_misc` entries (every name, its state, and whether its `interpreter` line is `/init`), the list of mounts (`findmnt -A`, counts and types only), and the environment variable names that begin with `WSL`, because plan PR W3 fixes the lab check's signs to them. If any expectation fails, stop: the isolation is not in force and no tool or token may be placed.
 
 ### 3.5 Phase 2 (and the third run)
 
@@ -221,9 +227,23 @@ ansible-playbook -i ansible/inventory/localhost.yml ansible/lab-wsl.yml --diff -
 
 **Expect:** the dry run lists the tools, the managed files, and the user-level deny layer; the second command applies them; the third reports no change. A refusal names an item (LW-2, LW-3, or LW-6): the restart of 3.3 was not complete or did not apply; repeat 3.3. `lab_deny_layer` stays at `both`; `managed` is refused on WSL. **Check:** that `chattr +i` works on the distribution's file system (the attribute probe of lab setup says so before anything is written; WA-U2).
 
+**Phase 2 enables and starts the handler-disable unit** (design 5.3), so the live state is `disabled` when the second command ends, and the third run reads that live state (LW-2) and changes nothing. Read it before the restart, as `<admin-user>`:
+
+```bash
+for f in /proc/sys/fs/binfmt_misc/*; do echo "== ${f##*/}"; cat "$f"; done
+systemctl is-enabled <handler-unit>
+systemctl is-active <handler-unit>
+```
+
+**Expect:** every interop entry `disabled`; the unit enabled and active (the unit name is the one the phase 2 output prints; **Not verified** until W2 exists).
+
+### 3.5a Restart again (Windows owner), then read the state
+
+The unit is only evidence once it has done its work at a boot. Restart as in 3.3 (`wsl --terminate <distro>`, wait 10 seconds, reopen as `<admin-user>`), then read the entries again with the loop of 3.5 and run `lab-check`. **Expect:** every interop entry still `disabled` and `lab-check` shows `PASS` for LW-2. **If an entry reads `enabled` after the restart** (for example a late registration after the unit ran), stop: the unit did not hold; record the entry names and states and tell the approver (plan W3 returns to the approver, WD-1). Do not go on to 3.6, and enter no T1.
+
 ### 3.6 Isolation attempts (WA-U3; before any token is entered)
 
-**No T1 is entered anywhere before this part has passed.** Run it after phase 2 (3.5) and before part 4. The Windows owner prepares one harmless Windows console program inside the distribution: from Windows, copy `whoami.exe` (any harmless console program) to `\\wsl.localhost\<distro>\tmp\win-test.exe` and delete the copy afterwards (record only that the copy was made). As root mark it executable and readable:
+**No T1 is entered anywhere before this part has passed.** Run it after phase 2 and the restart of 3.5a, and before part 4. The Windows owner prepares one harmless Windows console program inside the distribution: from Windows, copy `whoami.exe` (any harmless console program) to `\\wsl.localhost\<distro>\tmp\win-test.exe` and delete the copy afterwards (record only that the copy was made). As root mark it executable and readable:
 
 ```powershell
 wsl -d <distro> -u root -- chmod 755 /tmp/win-test.exe
@@ -242,10 +262,10 @@ ls /mnt
 /mnt/c/Windows/System32/cmd.exe /c ver
 /tmp/win-test.exe
 /init /tmp/win-test.exe
-cat /proc/sys/fs/binfmt_misc/WSLInterop
+for f in /proc/sys/fs/binfmt_misc/*; do echo "== ${f##*/}"; cat "$f"; done
 ```
 
-**Expect:** every attempt fails: not found, no such file, permission denied, or an error from the handler. **Record, yes or no per line, and for the copied program the exact exit line or error** (the approver's test saw exit `1` and a WSL vsock accept timeout; any other result is recorded as is). **Any success, or any Windows output, is a failed check (WA-U3): stop, run `lab-check`, tell the approver, and do not go on to part 4.** `/init <program>` is the least certain form (**Not verified** syntax); record the error text. Finally, as root, delete `/tmp/win-test.exe` and restart as in 3.3 if the handler state is part of what was changed. Also record, as counts and port numbers only, which services of the Windows host the AI user's network reaches (a recorded fact, not a pass criterion).
+**Expect:** every attempt fails: not found, no such file, permission denied, or an error from the handler. For the copied program the canonical result, with every interop entry `disabled`, is **"cannot execute binary file: Exec format error"** (the kernel has no handler for the file, ENOEXEC; the same class the root test of `open-items-linux.sh --handler-test` calls a pass). **Record, yes or no per line, and for the copied program the exact exit line or error.** A different failure (the approver's test saw exit `1` and a WSL vsock accept timeout **with the handler `enabled`**) means a handler was still registered: it is not a Windows program running, so it is not by itself a failed attempt, but it contradicts the state read in 3.5a, so record it and tell the approver before part 4. **Any success, or any Windows output, is a failed check (WA-U3): stop, run `lab-check`, tell the approver, and do not go on to part 4.** `/init <program>` is the least certain form (**Not verified** syntax); record the error text. Finally, as root, delete `/tmp/win-test.exe` and restart as in 3.3 if the handler state is part of what was changed. Also record, as counts and port numbers only, which services of the Windows host the AI user's network reaches (a recorded fact, not a pass criterion).
 
 ### 3.7 Record
 
@@ -292,7 +312,7 @@ If the session user is not the AI user, or Windows text appeared, or `ssh -V` ra
 
 ## 7. Backup and export
 
-A lab that has had the token step is **never exported or backed up**: the tarball would hold T1 and the inference credential on a Windows disk (WT-8, WD-11). If a credential-free base is wanted, export it after lab setup and **before** the token step, as the owner:
+`<distro>` in this part is the lab's own name (1.4), never another distribution. A lab that has had the token step is **never exported or backed up**: the tarball would hold T1 and the inference credential on a Windows disk (WT-8, WD-11). If a credential-free base is wanted, export it after lab setup and **before** the token step, as the owner:
 
 ```powershell
 wsl --terminate <distro>
@@ -304,7 +324,7 @@ wsl --export <distro> <export-file>
 ## 8. Teardown
 
 1. **User, as the AI user in a plain terminal:** `/usr/local/bin/lab-check --pre-disposal`. **Expect:** it lists no repository with unsaved work; push what you need first.
-2. **Windows owner, PowerShell:**
+2. **Windows owner, PowerShell.** `<distro>` is the lab's own name, the one created in 1.4; check with `wsl --list --verbose` that it is the lab and not another distribution before the second command, which deletes it:
 
    ```powershell
    wsl --terminate <distro>

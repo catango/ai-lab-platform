@@ -6,7 +6,7 @@
 # binfmt_misc handler (not persistent, it is restored before the script ends) and needs root.
 #
 # Items: OI-1 root test of the handler disable (condition of WD-1 change 1, before W2);
-#        OI-2 keys of the shipped /etc/wsl.conf (is [automount] ldconfig an image default?);
+#        OI-2 keys of /etc/wsl.conf (a fresh image ships [boot] systemd only: any other key was added);
 #        OI-3 openssh-server state; OI-4 what the Desktop session left under ~/.claude (WF-8, WF-10).
 # The Windows side (distribution counts, managed settings file, .wslconfig keys, fresh image) is
 # open-items-windows.ps1.
@@ -21,7 +21,8 @@ Usage: open-items-linux.sh [--ai-user NAME] [--handler-test [--windows-program P
   --handler-test       OI-1: disable the WSLInterop handler, try the Windows program as the AI user,
                        restore the handler. Needs root and --windows-program and --ai-user
   --windows-program P  a harmless Windows console program the owner copied into the distribution
-                       (for example a copy of whoami.exe under /tmp), readable and executable by the AI user
+                       (for example a copy of whoami.exe under /tmp), readable and executable by the AI user;
+                       it is run through bash's exec, so nothing but bash is needed
   --dry-run            with --handler-test: print what would be done and change nothing
 EOF
 }
@@ -55,14 +56,52 @@ while (($#)); do
 done
 
 say() { printf '%s\n' "$*"; }
-handler=/proc/sys/fs/binfmt_misc/WSLInterop
+binfmt=/proc/sys/fs/binfmt_misc
 
+# Interop entries: every binfmt_misc entry named WSLInterop* or whose interpreter line is /init.
+# (That WSL registers its interop handler with the interpreter /init is Not verified; the name test
+# is the second way in. The report lists every entry it counts, so a late second entry shows.)
+interop_entries() {
+  local f n
+  [[ -d $binfmt ]] || return 0
+  for f in "$binfmt"/*; do
+    [[ -f $f ]] || continue
+    n=${f##*/}
+    case $n in register | status) continue ;; esac
+    if [[ $n == WSLInterop* ]] || grep -qx 'interpreter /init' -- "$f" 2>/dev/null; then
+      printf '%s\n' "$n"
+    fi
+  done
+}
+
+entry_state() {
+  head -n 1 -- "$binfmt/$1" 2>/dev/null || say unreadable
+}
+
+# absent: no interop entry; enabled: at least one is enabled; disabled: all are disabled.
 handler_state() {
-  if [[ -r $handler ]]; then
-    head -n 1 -- "$handler"
-  else
+  local n any=0 en=0
+  while read -r n; do
+    [[ -n $n ]] || continue
+    any=1
+    if [[ $(entry_state "$n") != disabled ]]; then en=1; fi
+  done < <(interop_entries)
+  if ((any == 0)); then
     say absent
+  elif ((en == 1)); then
+    say enabled
+  else
+    say disabled
   fi
+}
+
+entries_report() {
+  local n out=""
+  while read -r n; do
+    [[ -n $n ]] || continue
+    out+="$n=$(entry_state "$n") "
+  done < <(interop_entries)
+  printf '%s' "${out:-none}"
 }
 
 say "CR-88 open items, Linux side (names, counts, yes/no only)"
@@ -71,7 +110,8 @@ say "CR-88 open items, Linux side (names, counts, yes/no only)"
 say "ID: VERSION_ID=$(. /etc/os-release && printf '%s' "${VERSION_ID:-unknown}")"
 say "ID: running as uid zero: $([[ $(id -u) -eq 0 ]] && echo yes || echo no)"
 say "ID: systemd is process 1: $([[ $(ps -p 1 -o comm= 2>/dev/null) == systemd ]] && echo yes || echo no)"
-say "ID: WSLInterop handler state: $(handler_state)"
+say "ID: interop binfmt_misc entries (name=state): $(entries_report)"
+say "ID: interop handler state (all entries): $(handler_state)"
 say "ID: WSL_INTEROP set: $([[ -n ${WSL_INTEROP:-} ]] && echo yes || echo no)"
 mounts_mnt=$(awk '$5 ~ "^/mnt" {n++} END {print n+0}' /proc/self/mountinfo)
 say "ID: mounts under /mnt: $mounts_mnt (types: $(awk '$5 ~ "^/mnt" {for (i = 6; i <= NF; i++) if ($i == "-") {print $(i + 1); break}}' /proc/self/mountinfo | sort -u | tr '\n' ' '))"
@@ -84,7 +124,7 @@ if [[ -r /etc/wsl.conf ]]; then
     /^[[:space:]]*[A-Za-z][A-Za-z0-9._-]*[[:space:]]*=/ { k = $0; sub(/[[:space:]]*=.*/, "", k); gsub(/^[[:space:]]+/, "", k); print "    " k }
   ' /etc/wsl.conf
   if awk '/^\[automount\]/ {s = 1; next} /^\[/ {s = 0} s && /^[[:space:]]*ldconfig[[:space:]]*=/ {f = 1} END {exit !f}' /etc/wsl.conf; then
-    say "OI-2: [automount] ldconfig is present (whether it is an image default: run open-items-windows.ps1 -FreshImage)"
+    say "OI-2: [automount] ldconfig is present (a fresh image does not ship it: it fails as an unknown key, design LW-5)"
   else
     say "OI-2: [automount] ldconfig is absent"
   fi
@@ -103,14 +143,23 @@ for u in ssh.service ssh.socket; do
   say "OI-3: $u enabled=$(systemctl is-enabled "$u" 2>/dev/null || true) active=$(systemctl is-active "$u" 2>/dev/null || true)"
 done
 say "OI-3: listeners on port 22: $(awk 'FNR > 1 && $4 == "0A" && ($2 ~ /:0016$/) {n++} END {print n+0}' /proc/net/tcp /proc/net/tcp6 2>/dev/null)"
-# Any listening TCP socket not bound to the loopback address (an active sshd with no port-22 listener may use another port).
+# Any listening TCP socket not bound to a loopback address: 127.0.0.0/8 (the resolver stub on 127.0.0.53 is
+# one), ::1, and the IPv4-mapped 127.0.0.0/8 form. /proc/net/tcp holds addresses as little-endian hex, so
+# 127.x.y.z ends in 7F; the checks use substr() because older mawk lacks regular-expression repetition.
 nonloop_ports=""
 nonloop_n=0
 while read -r h; do
   [[ -n $h ]] || continue
   nonloop_ports+="$((16#$h)) "
   nonloop_n=$((nonloop_n + 1))
-done < <(awk 'FNR > 1 && $4 == "0A" && $2 !~ /^(0100007F|00000000000000000000000001000000):/ {split($2, a, ":"); print a[2]}' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sort -u)
+done < <(awk '
+  FNR > 1 && $4 == "0A" {
+    split($2, a, ":"); addr = a[1]; l = length(addr)
+    loop = (l == 8 && substr(addr, 7, 2) == "7F") || \
+      (l == 32 && (addr == "00000000000000000000000001000000" || \
+        (substr(addr, 1, 24) == "0000000000000000FFFF0000" && substr(addr, 31, 2) == "7F")))
+    if (!loop) print a[2]
+  }' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sort -u)
 say "OI-3: distinct ports of TCP sockets listening beyond the loopback address: $nonloop_n (port numbers: ${nonloop_ports:-none})"
 
 # ---- OI-4: what a Desktop session left in the AI user's home (names only)
@@ -151,41 +200,81 @@ fail() {
 id -- "$ai_user" >/dev/null 2>&1 || fail "the AI user does not exist"
 [[ -f $win_prog ]] || fail "the Windows program is not a file"
 if ! runuser -u "$ai_user" -- test -x "$win_prog"; then fail "the AI user cannot execute the Windows program"; fi
-[[ -w $handler ]] || fail "no writable $handler (nothing to disable: record that the entry is absent)"
+mapfile -t entries < <(interop_entries)
+((${#entries[@]} > 0)) || fail "no interop entry under binfmt_misc (nothing to disable: record that no entry exists)"
+declare -A prev
+for n in "${entries[@]}"; do
+  [[ -w $binfmt/$n ]] || fail "an interop entry is not writable"
+  prev[$n]=$(entry_state "$n")
+done
 
 before=$(handler_state)
-say "OI-1: handler state before: $before"
+say "OI-1: interop entries before (name=state): $(entries_report)"
 if ((dry_run)); then
-  say "OI-1: dry run: would run the program as the AI user (20 s limit), write 0 to the handler, run it again, restore '$before'"
+  say "OI-1: dry run: would run the program as the AI user (20 s limit), write 0 to each of the ${#entries[@]} interop entries, run it again, restore every entry that was enabled"
   exit 0
 fi
 
+# The program runs through bash's exec, which names why an exec failed; only the class is printed, never a path.
+prog_rc=0
+prog_kind=""
 run_prog() {
-  local rc=0
-  timeout 20 runuser -u "$ai_user" -- "$win_prog" >/dev/null 2>&1 || rc=$?
-  printf '%s' "$rc"
+  local out
+  prog_rc=0
+  # shellcheck disable=SC2016 # $1 is meant to expand in the inner bash, not here
+  out=$(LC_ALL=C timeout 20 runuser -u "$ai_user" -- bash -c 'exec "$1"' _ "$win_prog" 2>&1 >/dev/null) || prog_rc=$?
+  if ((prog_rc == 0)); then
+    prog_kind=ran
+  elif ((prog_rc == 124)); then
+    prog_kind=timeout
+  elif [[ $out == *"Exec format error"* ]]; then
+    prog_kind=ENOEXEC
+  elif [[ $out == *"Permission denied"* ]]; then
+    prog_kind=EACCES
+  elif [[ $out == *"No such file"* ]]; then
+    prog_kind=ENOENT
+  else
+    prog_kind=other
+  fi
 }
 
-rc_before=$(run_prog)
-say "OI-1: program run with the handler '$before': exit $rc_before (the approver's test saw exit 1 and a vsock accept timeout; 0 means a Windows program ran: stop, WA-U3 failed)"
+run_prog
+say "OI-1: program run with the handler '$before': exit $prog_rc, class $prog_kind (the approver's test saw exit 1 and a vsock accept timeout: class other)"
+case $prog_kind in
+  ran)
+    say "OI-1: STOP, WA-U3 FAILED: a Windows program ran as the AI user although interop is configured off. Nothing was changed. Run lab-check and tell the approver"
+    exit 3
+    ;;
+  EACCES | ENOENT)
+    say "OI-1: INVALID TEST: the program could not be started at all ($prog_kind). Nothing was changed. Fix the copy and repeat"
+    exit 2
+    ;;
+esac
 
 restore() {
-  if [[ $before == enabled ]]; then echo 1 >"$handler" 2>/dev/null || true; fi
+  local n
+  for n in "${entries[@]}"; do
+    if [[ ${prev[$n]} == enabled ]]; then echo 1 >"$binfmt/$n" 2>/dev/null || true; fi
+  done
 }
 trap restore EXIT
-echo 0 >"$handler"
+for n in "${entries[@]}"; do echo 0 >"$binfmt/$n"; done
 after=$(handler_state)
-say "OI-1: handler state after the write: $after"
-rc_after=$(run_prog)
-say "OI-1: program run with the handler '$after': exit $rc_after"
+say "OI-1: interop entries after the write (name=state): $(entries_report)"
+run_prog
+say "OI-1: program run with the handler '$after': exit $prog_rc, class $prog_kind (expected: ENOEXEC, the kernel has no handler for the file)"
 restore
 trap - EXIT
-say "OI-1: handler state restored: $(handler_state)"
+say "OI-1: interop entries restored (name=state): $(entries_report)"
 
-if [[ $after == disabled && $rc_after -ne 0 && $rc_after -ne 126 && $rc_after -ne 127 && $rc_after -ne 124 ]]; then
-  say "OI-1: CONDITION MET: the handler reads disabled and a copied Windows program fails to run (exit $rc_after). W2 may add the boot unit"
-elif [[ $after == disabled && $rc_after -eq 124 ]]; then
-  say "OI-1: INCOMPLETE: the program timed out; record it as a failure to run only if the owner agrees, else repeat"
+if [[ $after != disabled ]]; then
+  say "OI-1: CONDITION NOT MET: the interop entries do not all read disabled after the write (state '$after'). W2 does not start; the approver decides"
+elif [[ $prog_kind == ENOEXEC ]]; then
+  say "OI-1: CONDITION MET: every interop entry reads disabled and the copied Windows program cannot be executed (ENOEXEC). W2 may add the boot unit"
+elif [[ $prog_kind == timeout ]]; then
+  say "OI-1: INCOMPLETE: the program timed out; repeat, and record it as a failure to run only if the approver agrees"
+elif [[ $prog_kind == ran ]]; then
+  say "OI-1: CONDITION NOT MET, WA-U3 FAILED: the Windows program ran with every interop entry disabled. W2 does not start; the approver decides"
 else
-  say "OI-1: CONDITION NOT MET (handler '$after', exit $rc_after; 126 and 127 mean the program could not be started at all, an invalid test). W3 returns to the approver"
+  say "OI-1: CONDITION NOT MET: class $prog_kind (exit $prog_rc) is not ENOEXEC; the program was started or failed in another way. W2 does not start; the approver decides"
 fi

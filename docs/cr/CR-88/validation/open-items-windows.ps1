@@ -14,14 +14,14 @@
     OI-7  key names in the owner's .wslconfig (WA-U1; the value only for networkingMode)
     OI-2/3  with -FreshImage: a temporary distribution is created from Microsoft's online list
           (wsl --install -d Debian), read (VERSION_ID, key names of /etc/wsl.conf, whether openssh-server
-          is installed), and removed again. This answers "is [automount] ldconfig an image default" and
-          confirms "openssh-server is not part of the image".
+          is installed), and removed again. This repeats, on the real machine, the check that a fresh image ships
+          `wsl.conf` with `[boot] systemd` only and no openssh-server (the approver stated both on 2026-11-30).
 
   -FreshImage creates and then unregisters ONE temporary distribution. It refuses to run if the temporary
   name already exists, only ever unregisters that name, and supports -WhatIf. wsl --unregister deletes
   everything in that distribution, which is why the name must be new. wsl --install may need an
   administrator PowerShell (WF-27); the combination of --name, --location, and --no-launch is documented
-  on separate pages and is not verified as a set: if it is refused, the script stops and removes nothing.
+  on separate pages and is not verified as a set: if it is refused, the script stops; if the install registered the temporary name before it failed, only that name is removed, never any other.
 
 .PARAMETER FreshImage
   Run the fresh-image check.
@@ -117,11 +117,12 @@ if (-not $PSCmdlet.ShouldProcess('a temporary Debian distribution from the onlin
     return
 }
 
-$created = $false
+# The temporary name did not exist (checked above), so whatever carries it after the attempt was created by this script.
+$attempted = $false
 try {
+    $attempted = $true
     & wsl.exe --install -d Debian --name $TempName --location $TempDir --no-launch
     if ($LASTEXITCODE -ne 0) { throw 'wsl --install was refused (see its message; try an administrator PowerShell, or do the check by hand with the procedure part 1.4)' }
-    $created = $true
     if (-not ((Get-Distros) -contains $TempName)) { throw 'the temporary distribution is not listed after the install' }
     Write-Output 'OI-2/3: temporary distribution installed from the online list: yes'
 
@@ -148,12 +149,13 @@ echo "openssh-client installed: $(dpkg-query -W -f='${Status}' openssh-client 2>
     $result | ForEach-Object { Write-Output ('OI-2/3: ' + ([string]$_ -replace "`0", '')) }
 }
 finally {
-    if ($created) {
+    # After any outcome of the install, including a non-zero result: if the temporary name is listed, remove that name only.
+    if ($attempted -and ((Get-Distros) -contains $TempName)) {
         # Only the temporary name that did not exist before is ever terminated and unregistered.
         & wsl.exe --terminate $TempName 2>&1 | Out-Null
         & wsl.exe --unregister $TempName 2>&1 | Out-Null
         if ((Get-Distros) -contains $TempName) {
-            Write-Output 'OI-2/3: WARNING: the temporary distribution is still listed; remove it by hand (the name is in your command)'
+            Write-Output ('OI-2/3: WARNING: the temporary distribution is still listed; remove it by hand with: wsl --unregister ' + $TempName + ' (this name only)')
         } else {
             Write-Output 'OI-2/3: temporary distribution unregistered: yes'
             if ((Test-Path -LiteralPath $TempDir) -and (@(Get-ChildItem -LiteralPath $TempDir -Force).Count -eq 0)) {
