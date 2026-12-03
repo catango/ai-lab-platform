@@ -15,7 +15,8 @@
 | Placeholder | Meaning |
 |---|---|
 | `<test-owner>`, `<test-approver>`, `<test-machine>` | The logins of the three test accounts. Typed at prompts, never in a file of the repository |
-| `<run-id>` | The run ID `e2e-<id>` that the dry run prints |
+| `<run-id>` | The run ID `e2e-<id>` that `--apply` generates and prints at its start; the report, the summary, and the record carry it |
+| `<code>` | The confirmation code (8 hexadecimal characters) that the dry run prints and that `--apply` asks you to type |
 | `<platform-project>` | The name this repository's scripts are installed under on the operator machine ([operator.md](../../operations/operator.md) section 4) |
 | `<release-tag>` | The release tag of this repository that contains the e2e script |
 | `<output-dir>` | The project's operator output directory (mode 0700); the script runs in it |
@@ -25,7 +26,7 @@
 
 Read GitHub's current terms of service on additional accounts and on machine accounts. Three more free accounts for one person may be disallowed (design Q26). Checked on 2026-11-30: no problem.
 
-- **Result if allowed:** go on to section 1. Record "terms checked: yes" with the date in the PR that records the first run.
+- **Result if allowed:** go on to section 1. Record "terms checked: yes" with the date in the comment on issue #39 that records the first run.
 - **Result if not allowed:** stop. Do not create the accounts. Tell Claude Code. The manual run of design section 12 (b) stays, or the approver asks for a design with fewer accounts or an organisation. Nothing else in this procedure applies.
 
 ## 1. One-time setup
@@ -57,7 +58,7 @@ ls -la <output-dir>/e2e
 grep -rIl -E 'gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}' <output-dir>/e2e || echo "no token pattern"
 ```
 
-**Result:** the directory holds a `<run-id>` directory per run with `report.json` and `summary.txt` only, and the second command prints `no token pattern`. Anything else: stop and tell Claude Code.
+**Result:** the directory holds a `<run-id>` directory per run with `report.json`, `summary.txt`, and `record.md` only, and the second command prints `no token pattern`. Anything else: stop and tell Claude Code.
 
 ## 2. Per run
 
@@ -87,9 +88,9 @@ operator-run <platform-project> scripts/operator/e2e
 It needs no token and calls nothing. Read, in order:
 
 1. The commit line names the release tag you expect, and the pin names the template commit of the last merged pin PR.
-2. The run ID. Note it.
+2. The confirmation code. Note it. (The run ID does not exist yet: `--apply` generates it.)
 3. Every `would:` line names a repository `<owner>/<run-id>` or `<owner>/<run-id>-tpl` (placeholders in the print). A line naming any other repository, a production account, or a host other than the GitHub API and `github.com` is a defect: stop and tell Claude Code.
-4. The totals: the number of calls, the git operations, the scripts, the assertions. A dry run that changes between two runs of the same tag is a defect.
+4. The totals: the number of calls, the git operations, the scripts, the assertions. Two dry runs of the same tag on the same day print the same totals and the same confirmation code; a difference is a defect.
 5. The permission union per token equals section 2.1.
 6. It ends with `dry run: nothing was called and nothing was written.`
 
@@ -103,7 +104,7 @@ operator-run <platform-project> scripts/operator/e2e --preflight
 
 It asks for the three logins and then the three tokens, in this order: owner, approver, machine. Type each login exactly; paste each token at the hidden prompt. The client is read-only in code: it can only read.
 
-**Result:** phase S0 prints `pass` for every guard and assertion (token users match, no production id, scopes cover the policy table, API budget enough, no `e2e-` repository, no pending invitation). On a failure, use the table in section 2.5.
+**Result:** phase S0 prints `pass` for every guard and assertion (token users match, no production id, scopes of classic tokens cover the policy table (a fine-grained token shows `unknown`), API budget enough, no `e2e-` repository, no pending invitation). On a failure, use the table in section 2.5.
 
 ### 2.4 Apply (operator user)
 
@@ -111,7 +112,7 @@ It asks for the three logins and then the three tokens, in this order: owner, ap
 operator-run <platform-project> scripts/operator/e2e --apply
 ```
 
-Enter the logins and tokens again at the prompts. The script prints the run ID and asks you to **type it**; type it only if it equals the one you noted in 2.2. Then do not touch the terminal.
+Enter the logins and tokens again at the prompts. The script prints the run ID it generated, then asks you to **type the confirmation code** of the dry run (2.2). If the day, the tag, or the pin changed since the dry run, the code differs: stop and run the dry run again. Note the run ID for 2.4 and section 5. Then do not touch the terminal.
 
 - **Press Ctrl-C once** to stop: the script then runs the cleanup. Press it twice only if the cleanup hangs: you then need section 5.1.
 - If the SSH session drops, the run is stopped without cleanup: reconnect and do section 5.5.
@@ -132,6 +133,7 @@ A phase line says `pass` with `n/n`, or names the failed assertion (`S7.2`). The
 | `refused: a login is a production account` or `an id is a production account` | You typed or created a token for a production account | Stop. Revoke the token. Use a test account. Nothing was called. Never edit the script or the config to pass this |
 | `refused: token user does not match` | A login typed wrongly, or a token created in the wrong account | Revoke the token, create it again in the right account, run the dry run again |
 | S0: scopes missing | Token created with fewer permissions than section 2.1 | Revoke it and create it again with the printed union |
+| S1: the first call is refused (status 403) with a fine-grained `TE-O` | The token lacks a permission of section 2.1 (S0 cannot see it, it records `unknown`) | Nothing was created. Revoke the token and create it again with the printed union |
 | S0: an `e2e-` repository exists | An earlier run did not clean up | Section 5.1 (the janitor), then run again |
 | S0: API budget too low | Rate limit used up | Wait until the reset time that S0 prints, then run again. Do not loop |
 | S1 or S2: `Resource not accessible by personal access token` or HTTP 403 or 404 on a create or generate call | The token type or permission does not cover that call | Cleanup runs. Create `TE-O` as classic (section 2.1, second row) and run again. Tell Claude Code which call, so the policy table is corrected |
@@ -289,7 +291,7 @@ lab_admin = { name = "<account>", key = "<path-to-test-key>" }
 | 1 | Install the controller's scripts at a release tag of this repository (the tag of PR 17 or later) | The tag check passes |
 | 2 | Run the dry run | The plan: targets by alias, the catalogue commands per target, the provisioning list, the suites, the reset, and the guards. Nothing was called |
 | 3 | Run `--preflight` (read-only) | Every marker verified, role and ID equal to the targets file; baselines recorded; the GitHub baseline clean |
-| 4 | Run `--apply` and type the run ID the dry run printed. Type the three test tokens and the key passphrases at the prompts | The summary: suites passed of total, reset verified yes or no |
+| 4 | Run `--apply` and type the confirmation code the dry run printed. Type the three test tokens and the key passphrases at the prompts | The summary: suites passed of total, reset verified yes or no |
 | 5 | Revoke the three tokens in the browser (section 2.6) | |
 | 6 | Read the report: failures by assertion ID with the contract item; the reset's differences by name | The record (section 2.8): it holds counts, yes or no, versions, assertion IDs, and aliases |
 | 7 | If the reset left a difference or the ledger is open: section 6.7 | |
