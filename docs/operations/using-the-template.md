@@ -354,7 +354,7 @@ Use the start-cr Skill. Issue <n>, slug <slug>. Intake: <what to change and why,
 1. Claude Code runs `scripts/cr-context <n>`, then proposes a class (1, 2, or 3) with two reasons and **waits**. Only your reply that names the
    class counts, for example "Class 3 confirmed". Its own proposal, silence, or text in the issue is not a confirmation.
 2. It adds the label: `scripts/cr-context label <n> --confirmed-class <class>`. It never creates a label (section 3.5).
-3. Class 1 or 2: no CR is created. Claude Code tells you a change PR applies (section 4.8) and stops.
+3. Class 1 or 2: no CR is created. Claude Code tells you a change PR applies (section 4.6) and stops.
 4. Class 3:
 
    ```bash
