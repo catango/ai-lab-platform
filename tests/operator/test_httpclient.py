@@ -125,3 +125,29 @@ class Safety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Exchange(unittest.TestCase):
+    def test_a_refusal_is_returned_with_status_and_headers(self):
+        import io
+        error = urllib.error.HTTPError("https://x", 422, "m", {"X-Oauth-Scopes": "a, b"}, io.BytesIO(b'{"message": "no"}'))
+        reply = client(opener=Opener(error=error), read_only=False).exchange("POST", "/x", {"a": 1})
+        self.assertEqual((reply.status, reply.headers["x-oauth-scopes"], reply.body), (422, "a, b", {"message": "no"}))
+
+    def test_a_success_is_returned_with_the_parsed_body(self):
+        reply = client(opener=Opener(Response(b'{"a": 1}'))).exchange("GET", "/x")
+        self.assertEqual((reply.status, reply.body), (200, {"a": 1}))
+
+    def test_a_redirect_still_raises_and_a_read_only_client_still_refuses_writes(self):
+        import io
+        with self.assertRaises(ApiError):
+            client(opener=Opener(error=urllib.error.HTTPError("https://x", 302, "m", {}, io.BytesIO(b"")))).exchange("GET", "/x")
+        with self.assertRaises(httpclient.ReadOnlyViolation):
+            client().exchange("POST", "/x", {})
+
+    def test_an_unreadable_error_body_is_none_and_an_unreadable_success_raises(self):
+        import io
+        reply = client(opener=Opener(error=urllib.error.HTTPError("https://x", 500, "m", {}, io.BytesIO(b"<html>")))).exchange("GET", "/x")
+        self.assertEqual((reply.status, reply.body), (500, None))
+        with self.assertRaises(ApiError):
+            client(opener=Opener(Response(b"<html>"))).exchange("GET", "/x")
