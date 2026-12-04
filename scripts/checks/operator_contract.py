@@ -10,7 +10,9 @@ in `operator_endpoints` of config/project.yaml. operator-contract.sh reads that 
 passes it as --config FILE. The rules: a URL literal whose host is not listed fails; a URL whose host is built at run time (an f-string,
 `+`, `%`, or `.format` after a scheme) fails; `HttpClient(...)` takes a literal or a module constant that is a literal; and the network
 modules (urllib.request, http.client, socket, and the like) are imported only in operator_lib/httpclient.py, so one client is the one
-place an endpoint is used. The policy is enforced when `operator_paths` is not empty, and then a missing `operator_endpoints` fails
+place an endpoint is used. The one exception is a named local-socket module (LOCAL_SOCKET_ALLOWED: the broker of the end-to-end run and
+its stand-in): it may import `socket` to open AF_UNIX sockets, a path on this machine and no endpoint, and must open no network address.
+The policy is enforced when `operator_paths` is not empty, and then a missing `operator_endpoints` fails
 closed (a missing or empty `operator_paths` enforces nothing here; PC-8 judges that key). Without a configuration file nothing is enforced (a repository without operator paths: the generic default). The hosts that
 fail are never printed.
 """
@@ -25,6 +27,15 @@ NETWORK_MODULES = frozenset({"urllib.request", "http.client", "socket", "ssl", "
                              "xmlrpc.client", "requests", "httpx", "aiohttp", "paramiko"})
 # hostfacts.py only reads the name of the group "sudo" from /etc/group; it starts no command (operator_lib.process has no sudo).
 SUDO_ALLOWED = frozenset({"scripts/operator/lib/operator_lib/hostfacts.py"})
+# The credential broker of the end-to-end run and its `gh` stand-in talk over a Unix socket in a private directory of the machine (CR-39 plan row 12).
+# A Unix socket is a path on this machine, not a network endpoint. These two exact paths may import `socket` and nothing else of the network
+# modules, and only to open AF_UNIX sockets: `local_socket_findings` refuses an inet family, a host or port address, a name lookup, and
+# `from socket import *` in them. Every other file stays refused for `socket`, and every other network module stays refused everywhere.
+LOCAL_SOCKET_ALLOWED = frozenset({"scripts/operator/lib/operator_lib/e2e_broker.py", "scripts/operator/lib/operator_lib/e2e_standin.py"})
+# Names of the socket module that reach the network (an inet family, a lookup, a connection helper): refused in the files above.
+_SOCKET_NETWORK_NAMES = frozenset({"AF_INET", "AF_INET6", "AF_PACKET", "AF_NETLINK", "AF_VSOCK", "AF_BLUETOOTH", "AF_CAN", "AF_TIPC", "AF_ALG", "AF_RDS",
+                                   "SOCK_RAW", "create_connection", "create_server", "getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr",
+                                   "getfqdn", "getnameinfo", "fromshare", "fromfd"})
 SUBPROCESS_ALLOWED = frozenset({"scripts/operator/lib/operator_lib/process.py"})
 READ_VERBS = frozenset({"list", "get", "inspect"})
 _OS_BANNED = frozenset({"system", "popen", "posix_spawn", "posix_spawnp"})
@@ -119,11 +130,43 @@ def _module_constants(tree):
     return names
 
 
+def _is_af_unix(node):
+    return (isinstance(node, ast.Name) and node.id == "AF_UNIX") or (isinstance(node, ast.Attribute) and node.attr == "AF_UNIX")
+
+
+def local_socket_findings(tree):
+    """Findings (line, message) in a file that may use a local socket: any use that could reach a network address. The check is static, so a
+    dynamic value (`getattr`) is not seen; the end-to-end tests also run with a guard that refuses any connect but loopback and Unix paths."""
+    message = "a module with the local socket exception opens AF_UNIX sockets only: no inet family, address, or name lookup (PA-22)"
+    found = []
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 1)
+        if isinstance(node, ast.ImportFrom) and node.module == "socket" and any(a.name == "*" or a.name in _SOCKET_NETWORK_NAMES for a in node.names):
+            found.append((line, message))
+        elif isinstance(node, ast.Attribute) and node.attr in _SOCKET_NETWORK_NAMES:
+            found.append((line, message))
+        elif isinstance(node, ast.Name) and node.id in _SOCKET_NETWORK_NAMES:
+            found.append((line, message))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Name) and func.id == "socket") or (isinstance(func, ast.Attribute) and func.attr == "socket"):
+                family = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "family"), None)
+                if family is None or not _is_af_unix(family):
+                    found.append((line, message))
+            elif isinstance(func, ast.Attribute) and func.attr in ("connect", "connect_ex", "bind", "sendto") and node.args \
+                    and isinstance(node.args[0], (ast.Tuple, ast.List)):
+                found.append((line, message))
+    return found
+
+
 def scan_python_endpoints(path, tree, docs, allowed):
     """Endpoint findings of one Python file (see the module docstring)."""
     found = []
     constants = _module_constants(tree)
     seen = set()
+    local = path in LOCAL_SOCKET_ALLOWED
+    if local:
+        found.extend(local_socket_findings(tree))
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 1)
         if isinstance(node, ast.Import):
@@ -132,8 +175,8 @@ def scan_python_endpoints(path, tree, docs, allowed):
             modules = [node.module or ""] + [f"{node.module}.{alias.name}" for alias in node.names]
         else:
             modules = []
-        if path != HTTP_CLIENT and any(m in NETWORK_MODULES or m.split(".")[0] in {"socket", "requests", "httpx", "aiohttp", "paramiko"}
-                                       for m in modules):
+        if path != HTTP_CLIENT and any((m in NETWORK_MODULES or m.split(".")[0] in {"socket", "requests", "httpx", "aiohttp", "paramiko"})
+                                       and not (local and m.split(".")[0] == "socket") for m in modules):
             found.append((line, "network modules are used only in operator_lib/httpclient.py (PA-22)"))
         if isinstance(node, (ast.JoinedStr, ast.BinOp, ast.Call, ast.Constant)) and id(node) not in docs:
             text = _hole_text(node)

@@ -49,3 +49,10 @@ operator_paths:
 # closed when the key is missing while `operator_paths` is not empty. One plain host name per line; no scheme, port, or path.
 operator_endpoints:
   - api.github.com
+  - github.com
+# Programs that operator scripts may start as a subprocess (CR-39 plan row 12: the end-to-end run starts git, python3, and bash). The
+# operator-contract check does not read this key yet; the wrapper passes the same list to operator_lib.process, and its own test holds it to this one.
+operator_commands:
+  - git
+  - python3
+  - bash

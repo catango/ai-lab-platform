@@ -173,6 +173,59 @@ class Endpoints(unittest.TestCase):
                 self.assertEqual([m for m in self.found(source, path=check.HTTP_CLIENT) if "network modules" in m], [])
         self.assertEqual(self.found("import urllib.parse\nimport urllib.error\nimport json\n"), [])
 
+    LOCAL = "scripts/operator/lib/operator_lib/e2e_broker.py"
+    LOCAL_CODE = ("import socket\n\ndef serve(path):\n    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n    server.bind(path)\n"
+                  "    conn, _ = server.accept()\n    conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)\n"
+                  "    return socket.socket(family=socket.AF_UNIX)\n")
+
+    def test_the_local_socket_exception_is_two_exact_paths(self):
+        """CR-39 row 12: the broker and its stand-in may open AF_UNIX sockets; nothing else gets `socket`."""
+        self.assertEqual({"scripts/operator/lib/operator_lib/e2e_broker.py", "scripts/operator/lib/operator_lib/e2e_standin.py"}, set(check.LOCAL_SOCKET_ALLOWED))
+        for path in sorted(check.LOCAL_SOCKET_ALLOWED):
+            with self.subTest(path=path):
+                self.assertEqual(self.found(self.LOCAL_CODE, path=path), [])
+                self.assertEqual(self.found("from socket import AF_UNIX, SOCK_STREAM, socket\ns = socket(AF_UNIX, SOCK_STREAM)\ns.connect('/run/x.sock')\n", path=path), [])
+
+    def test_the_same_code_in_any_other_module_is_refused(self):
+        for path in (PY, "scripts/operator/e2e", "scripts/operator/lib/operator_lib/e2e_exec.py", "scripts/operator/lib/operator_lib/e2e_broker2.py",
+                     "scripts/operator/lib/operator_lib/sub/e2e_broker.py", "scripts/operator/lib/operator_lib/httpclient_x.py"):
+            with self.subTest(path=path):
+                self.assertTrue(any("network modules" in m for m in self.found("#!/usr/bin/env python3\n" + self.LOCAL_CODE, path=path)), path)
+
+    def test_other_network_modules_stay_refused_in_a_local_socket_module(self):
+        for source in ("import urllib.request\n", "import http.client\n", "import ssl\n", "import requests\n", "from urllib.request import urlopen\n"):
+            with self.subTest(source=source):
+                self.assertTrue(any("network modules" in m for m in self.found(source, path=self.LOCAL)), source)
+
+    def test_a_local_socket_module_that_reaches_a_network_address_is_refused(self):
+        cases = {
+            "an inet family": "import socket\ns = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n",
+            "an inet6 family": "import socket\ns = socket.socket(family=socket.AF_INET6)\n",
+            "no family": "import socket\ns = socket.socket()\n",
+            "a family in a variable": "import socket\nf = socket.AF_UNIX\ns = socket.socket(f)\n",
+            "a host and port connect": "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect(('localhost', 80))\n",
+            "a host and port bind": "import socket\ns = socket.socket(socket.AF_UNIX)\ns.bind(('', 80))\n",
+            "create_connection": "import socket\nsocket.create_connection(('h', 1))\n",
+            "create_server": "import socket\nsocket.create_server(('', 1))\n",
+            "a name lookup": "import socket\nsocket.getaddrinfo('h', 1)\n",
+            "gethostbyname": "import socket\nsocket.gethostbyname('h')\n",
+            "an imported inet family": "from socket import AF_INET\n",
+            "an imported helper": "from socket import create_connection\n",
+            "a star import": "from socket import *\n",
+            "a bare family name": "from socket import socket\ns = socket(AF_INET)\n",
+            "the class with no family": "from socket import socket\ns = socket()\n",
+        }
+        for label, source in cases.items():
+            for path in sorted(check.LOCAL_SOCKET_ALLOWED):
+                with self.subTest(case=label, path=path):
+                    self.assertTrue(any("AF_UNIX sockets only" in m for m in self.found(source, path=path)), source)
+
+    def test_a_listed_git_host_passes_and_a_run_time_host_does_not(self):
+        both = frozenset({"api.github.com", "github.com"})
+        self.assertEqual(self.found("U = 'https://github.com/o/r.git'\nx = 'https://github.com/' + path\n", allowed=both), [])
+        self.assertTrue(self.found("U = 'https://github.com/o/r.git'\n"), "the host must be listed")
+        self.assertTrue(self.found("x = 'https://github.com' + suffix\n", allowed=both))
+
     def test_the_urls_in_docstrings_and_comments_are_not_endpoints(self):
         self.assertEqual(self.found('"""See https://docs.example.org/page."""\n# https://docs.example.org\nx = 1\n'), [])
 
@@ -195,7 +248,7 @@ class Endpoints(unittest.TestCase):
             path = pathlib.Path(tmp) / "project.yaml"
             path.write_text(text)
             allowed, problem = check.load_policy(str(path))
-        self.assertEqual((allowed, problem), ({"api.github.com"}, None))
+        self.assertEqual((allowed, problem), ({"api.github.com", "github.com"}, None))
 
 
 class Policy(unittest.TestCase):
