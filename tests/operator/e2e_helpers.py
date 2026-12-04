@@ -74,3 +74,40 @@ class World:
         return e2e_policy.PolicyClient(scope or e2e_policy.RunScope(self.typed["owner"], RUN_ID), self.tokens,
                                        production_logins=[self.prod.approver_login, self.prod.machine_login], read_only=read_only,
                                        opener=opener or self.fake.opener())
+
+
+# -- a fake report, for the report and record tests
+from operator_lib import e2e_phases, e2e_pseudo, e2e_report  # noqa: E402
+
+TOKEN_SHAPED = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # assembled at run time
+
+
+def identities(**kw):
+    prod = production()
+    defaults = dict(logins={"owner": OWNER, "approver": APPROVER, "machine": MACHINE}, ids=IDS, run_repo=RUN_ID, tokens=list(TOKENS.values()),
+                    production_logins=[prod.approver_login, prod.machine_login], production_ids=sorted(prod.ids))
+    defaults.update(kw)
+    return e2e_pseudo.Identities(**defaults)
+
+
+def fake_report(ids=None, overrides=None, free_text=True):
+    """A complete report in which every assertion passed and the free-text fields hold logins, ids, an address, and a token-shaped string."""
+    ids = ids or identities()
+    clock = iter(range(1_700_000_000, 1_700_100_000, 3))
+    rec = e2e_report.Recorder(ids, RUN_ID, clock=lambda: next(clock))
+    prod = production()
+    leaky = (f"{OWNER} {APPROVER.upper()} {MACHINE} {IDS['owner']} {RUN_ID}-tpl {RUN_ID} {prod.approver_login} {TOKEN_SHAPED} " + "x@y." + "example "
+             + ".".join(["192", "0", "2", "7"])) if free_text else "plain"
+    for phase in e2e_phases.PHASES:
+        rec.begin(phase.id)
+        for check in phase.checks:
+            result = (overrides or {}).get(check.id, "pass")
+            rec.record(check.id, result, {"note": leaky, "count": 3}, error=leaky if result == "fail" else None)
+        rec.end(phase.id)
+        rec.note(phase.id, "text", leaky)
+    tool = {"platform_tag": "v1.2.3", "platform_commit": "a" * 40, "template_commit": "b" * 40, "python": "3.13.5", "git": "2.47.3", "os": "debian",
+            "arch": "x86_64", "template_tags": ["v0.0.1", "v0.0.2"], "calls_by_role": {"owner": 70}, "calls_by_outcome": {"2xx": 100},
+            "rate_limit_start": 4000, "rate_limit_end": 3800}
+    actors = {role: {"pseudonym": role, "token_type": "classic", "scopes": ["public_repo"]} for role in ("owner", "approver", "machine")}
+    report = rec.build(mode="apply", exit_code=0, tool=tool, actors=actors)
+    return report
