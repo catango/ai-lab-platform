@@ -3,15 +3,15 @@
 Open only the document and section relevant to the task. Decision status is tracked in the
 [decision index](architecture/baseline-v0.2.md#4-decision-index) of the baseline; the status cells here are short.
 
-This repository was named `ai-lab-infrastructure` before the rename to `ai-lab-platform`. Accepted ADRs, approved CR records and
-baseline v0.1 keep the old name as history; GitHub redirects the old URLs.
+This repository was named `ai-lab-infrastructure` before the rename to `ai-lab-platform`. Accepted ADRs, CR records and
+baseline v0.1 keep the old name; GitHub redirects the old URLs.
 
 ## Architecture
 
 | Document | Purpose | Status |
 |---|---|---|
 | [Architecture baseline v0.2](architecture/baseline-v0.2.md) | Constraints, component map (AI labs, operator machine, lab host), decision index, build sequence | Accepted (CR-57, 2026-11-23) |
-| [Architecture baseline v0.1](architecture/baseline-v0.1.md) | Earlier component map and decision index | Superseded by baseline v0.2; kept so links survive |
+| [Architecture baseline v0.1](architecture/baseline-v0.1.md) | Earlier component map, decision index | Superseded by v0.2; kept so links survive |
 
 ## Architecture decision records
 
@@ -24,10 +24,10 @@ baseline v0.1 keep the old name as history; GitHub redirects the old URLs.
 | [ADR-008](adr/ADR-008-software-template.md) | Software template: structure, `CLAUDE.md`, rules, Skills, template-sync, template gate | Accepted (CR-39) |
 | [ADR-009](adr/ADR-009-security-and-ci-baseline.md) | Security and CI baseline: required checks, Actions hardening, rulesets, check catalogue | Accepted (CR-43) |
 | [ADR-010](adr/ADR-010-token-optimisation-and-metrics.md) | Token optimisation and metrics: size budgets, loading order, checkpoint format, metrics tiers | Accepted (CR-45) |
-| [ADR-011](adr/ADR-011-operator-tier.md) | Operator tier: rules for credentialed and extended-permission scripts | Accepted; amended by CR-57 (the lab operator machine, cloud provisioning, and the Ubuntu profile dropped) |
-| [ADR-012](adr/ADR-012-host-model.md) | Host model: AI lab, operator machine, lab host; credentials, accounts and keys, LC-1 to LC-16, OC-1 to OC-12, lab setup, token step, project toolchains | Accepted (CR-57); decision 14 and LC-16 by follow-up R-2 |
+| [ADR-011](adr/ADR-011-operator-tier.md) | Operator tier: rules for credentialed and extended-permission scripts | Accepted; amended by CR-57 (lab operator machine, cloud provisioning, Ubuntu profile dropped) |
+| [ADR-012](adr/ADR-012-host-model.md) | Host model: AI lab, operator machine, lab host; credentials, keys, LC-1 to LC-16, OC-1 to OC-12, lab setup, token step, toolchains | Accepted (CR-57); decision 14 and LC-16 by follow-up R-2 |
 
-ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; baseline v0.2 withdraws them.
+ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1, never written, and are withdrawn by v0.2.
 
 ## Change requests
 
@@ -40,7 +40,7 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; ba
 | [CR-9002](cr/CR-9002/README.md) | Automated new-project initiation: one operator command for repository, settings, rulesets, lab setup, init PR prompt, facts (placeholder number, no issue yet) | Design, draft |
 | [CR-43](cr/CR-43/README.md) | Security and CI baseline design (ADR-009) | Design merged; nothing implemented |
 | [CR-45](cr/CR-45/README.md) | Token optimisation and metrics design (ADR-010) | Design merged; nothing implemented |
-| [CR-57](cr/CR-57/README.md) | Platform-agnostic AI workflow platform: per-project AI labs reached through Claude Desktop SSH sessions, a separate operator machine, no cloud provisioning | Design merged (PR 58); implementation PRs 0 to 10 and 4a merged (PR 10 is #76; issue #57 closed), rename follow-up merged (#77, #78) |
+| [CR-57](cr/CR-57/README.md) | Platform-agnostic AI workflow platform: per-project AI labs reached through Claude Desktop SSH sessions, a separate operator machine, no cloud provisioning | Design merged (PR 58); implementation PRs 0 to 10 and 4a and the rename follow-up (#77, #78) merged; issue #57 closed |
 | [CR-88](cr/CR-88/README.md) | WSL as a second AI lab host next to the SSH-connected VM: lab contract, lab setup, checks, and manual procedure adapted to WSL | Design draft; decisions taken (review of 2026-11-30); nothing implemented |
 
 ## Operations
@@ -52,7 +52,8 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1 and never written; ba
 | [New project](operations/new-project.md) | Repository, AI lab, token step, `initialize-project`, operator scripts, allowlist audit, the two-prompt probe | Active |
 | [Using the template](operations/using-the-template.md) | Start and run a project from the template | Active |
 | [Operator machine](operations/operator.md) | Operator configuration, projects, tokens T2 and T3, separation test, rollback | Active |
-| [GitHub setup](operations/github-setup.md) | Stage 0 runbook: accounts, repositories, rulesets, token; scripted parts point at `github-setup`, replaced manual steps are in Appendix A | Executed; shortened by CR-18 |
+| [End-to-end run](operations/e2e.md) | Test accounts, tokens, dry run, apply, recovery | Active |
+| [GitHub setup](operations/github-setup.md) | Stage 0 runbook: accounts, repositories, rulesets, token; scripted parts point at `github-setup`, replaced steps are in Appendix A | Executed; shortened by CR-18 |
 
 ## Configuration, workflow, and tooling
 
