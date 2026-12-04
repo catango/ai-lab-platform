@@ -1,0 +1,5 @@
+# A fixture pin: the shape that row 14 fills in. The values are invented.
+schema_version = 1
+template_repo = "example-owner/example-template"
+template_commit = "0123456789abcdef0123456789abcdef01234567"
+gate_arches = ["amd64"]

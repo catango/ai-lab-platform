@@ -118,6 +118,7 @@ class PolicyClient:
         self._production = frozenset(login.lower() for login in production_logins)
         self._rules = tuple((rule, _compile(rule, scope)) for rule in rules)
         self._clients = {}
+        self._git_token = (tokens or {}).get("machine")   # the one credential that leaves the client: the answer of the broker to git (row 12)
         for role in (*table.ROLES, "anon"):
             token = None if role == "anon" else (tokens or {}).get(role)
             if role != "anon" and not token:
@@ -164,6 +165,11 @@ class PolicyClient:
                                                                        else True)):
             raise PolicyViolation("G-5", "the repository is not one of this run")
         return f"/{self.scope.owner}/{repo}.git"
+
+    def git_credential(self, role):
+        """The secret that the broker gives the `GIT_ASKPASS` helper for the git host: the machine token, for the machine role only (git pushes
+        of the template scripts run as the machine account). None for any other role or without a token. The caller checks the host."""
+        return self._git_token if role == "machine" and self._git_token else None
 
     # -- requests
     def request(self, role, method, path, body=None):

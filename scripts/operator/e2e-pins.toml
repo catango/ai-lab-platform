@@ -1,0 +1,17 @@
+# The pins of the automated end-to-end run (CR-39 design 15.2, plan row 12). Read by scripts/operator/e2e; its SHA-256 digest is part of the
+# confirmation code (T-24), so a changed pin gives another code.
+#
+# Schema (closed: an unknown key is refused; scripts/operator/lib/operator_lib/e2e_pins.py):
+#   schema_version  1
+#   template_repo   "<owner>/<name>" of the public template repository. The clone that the run reads (`--template-dir`) must have it as `origin`.
+#   template_commit one 40-character commit of that repository: the content of the throwaway template copy and the source of the scenario.
+#                   It must contain the template change "the gate writes one error annotation per finding" (template PR 23, commit 058eb8e),
+#                   so the template tag v0.1.0 is not a valid pin (S7.2 reads the annotation of the leg quality-gate-<arch>).
+#   gate_arches     the architectures of the template's ci.yml matrix, which is the legs `quality-gate-<arch>` that S7.2 reads. Moving the pin is
+#                   the moment the matrix may change; the pin PR compares it (plan row 14).
+#
+# Unset: `template_commit = ""`. The run refuses `--apply` while the pin is unset, and without gate_arches. Row 14 sets the values.
+schema_version = 1
+template_repo = ""
+template_commit = ""
+gate_arches = []
