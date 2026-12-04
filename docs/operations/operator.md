@@ -29,7 +29,7 @@ paste addresses, account names, hostnames, keys, or tokens. The scripts sanitise
 | What it is | A long-lived machine provided to the approver, separate from every AI lab |
 | Platform | Debian 13 on x86-64, with Python 3 and git (OC-6) |
 | Accounts | The **operator user** runs operator scripts and holds no sudo (OC-8). The **operator admin** runs the operator configuration. Each has its own key (OC-11) |
-| Credentials it may hold | T2 and T3, only in a script process during a run (OC-4) |
+| Credentials it may hold | T2 and T3 and, during an end-to-end run, the three test tokens `TE-O`, `TE-A`, `TE-M` (section 5): only in a script process during a run, never stored (OC-4) |
 
 The sizes of the machine are recorded without identifiers in `scripts/operator/machine-profiles.toml`; the tests and the CI limits use it.
 
@@ -124,17 +124,26 @@ project's output directory with a clean environment, and refuses a second run wh
 operator-run <project> <script> [argument...]
 ```
 
-## 5. Credentials: T2 and T3
+## 5. Credentials: T2, T3, and the test tokens
 
 Tokens are entered only at a prompt (`getpass`), kept in the script process (OC-4), and never put in a child process environment, in `argv`,
 or on disk. Create one for a run, revoke it in the browser right after. T1 is never an operator credential. T2 is never used to collect facts.
+The three test tokens belong to the test accounts of the end-to-end run, which own nothing but throwaway repositories; they are not in the credential
+matrix of ADR-001 (CR-39 design Q27). They exist only in the process of `scripts/operator/e2e` during a run, are entered at its prompt only, and are
+revoked after the run; the procedure is [e2e.md](e2e.md). The permission cells below have the form that [e2e.md](e2e.md) section 2 defines.
 
 | Token | Used by | Type and permissions | Expiry | Machine |
 |---|---|---|---|---|
 | **T3** (read-only) | `facts --scope github --use-token`, the `github-setup` dry run | Fine-grained token of the personal account, limited to the repositories of the run. Administration read, Environments read, Metadata read. The allowlist audit of [new-project.md](new-project.md) selects all repositories | 1 day | The operator machine |
 | **T2** (write) | `github-setup --apply` only | Fine-grained token of the personal account, the two platform repositories only. Administration and Environments read and write, Metadata read. No Contents, Pull requests, Workflows, or Secrets write | 1 day | The operator machine only |
+| **TE-O** (test owner) | `e2e`: creates, configures, and deletes the two throwaway repositories | Fine-grained token of the test owner, all repositories: `Actions: write`, `Administration: write`, `Contents: write`, `Metadata: read`, `Workflows: write` | 1 day or the shortest the page allows | The operator machine, in the script process only |
+| **TE-O** (fallback) | The same, if a call is refused with the fine-grained token | Classic token of the test owner: `delete_repo`, `public_repo`, `workflow` | The shortest the page offers | The same |
+| **TE-A** (test approver) | `e2e`: approves and merges the pull requests of the run | Classic token of the test approver: `public_repo` | The shortest the page offers | The same |
+| **TE-M** (test machine) | `e2e`: pushes, opens pull requests, and runs the template's scripts, through the `gh` stand-in and the credential helper | Classic token of the test machine account: `public_repo`, `workflow` | The shortest the page offers | The same |
 
 ### 5.1 Steps for a run
+
+These steps are for T2 and T3. The test tokens of the end-to-end run follow [e2e.md](e2e.md) section 3.
 
 1. In the browser (personal profile), create the token with exactly the permissions above and a 1-day expiry. Do not copy it anywhere
    except the prompt.
