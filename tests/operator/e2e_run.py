@@ -31,13 +31,15 @@ class Run:
         return {p["id"]: p["result"] for p in self.report["phases"]}
 
 
-def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None, polls=3, setup=None, read_only=False, cleanup_twice=False, **world_args):
+def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None, polls=3, setup=None, read_only=False, cleanup_twice=False, scenario_edit=None, **world_args):
     """Run S0 to S11 and return a Run. `setup(world)` may prepare the fake before the run (leftover repositories, say)."""
     with h.World(behaviour, **world_args) as world:
         if setup:
             setup(world)
         client = world.client(read_only=read_only)
         scenario = scenario_lib.load(SCENARIO)
+        if scenario_edit:
+            scenario_edit(scenario)  # after validation: what the engine does with a value that the validator would let through
         executors = ex.FakeExecutors(world, client, scenario, fail=fail, facts=facts, interrupt_at=interrupt_at)
         ids = h.identities()
         config = e2e_engine.Config(scenario=scenario, production=world.prod, typed=world.typed, retyped_owner=world.typed["owner"], run_id=h.RUN_ID,

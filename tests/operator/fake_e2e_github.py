@@ -75,6 +75,9 @@ class Fake(GitRoutes, PullRoutes):
                 auth = self.headers.get("Authorization", "")
                 token = auth[7:] if auth.startswith("Bearer ") else None
                 status, payload, headers = fake.handle(self.command, self.path, body, token)
+                if status == 0:  # a dropped connection: no answer at all
+                    self.close_connection = True
+                    return
                 data = b"" if payload is None else json.dumps(payload).encode()
                 self.send_response(status)
                 for key, value in headers.items():
@@ -117,9 +120,10 @@ class Fake(GitRoutes, PullRoutes):
                 return 302, None, {"Location": "https://redirect.invalid/elsewhere"}
             if token and login is None:
                 return 401, {"message": "Bad credentials"}, {}
-            for failing, fragment, status in self.b.get("fail_requests", ()):
+            for item in self.b.get("fail_requests", ()):
+                failing, fragment, status = item[:3]
                 if failing == method and fragment in path:
-                    return status, {"message": "injected failure"}, {}
+                    return status, ({"message": "injected failure"} if len(item) < 4 else item[3]), {}
             for verb, regex, name in ROUTES:
                 found = verb == method and regex.fullmatch(path)
                 if found:

@@ -2,10 +2,14 @@
 release, and the sync. A mixin of `e2e_engine.Engine`: it uses the engine's `call`, `git`, `script`, `check`, `poll`, and `state`.
 
 What a script printed arrives as `Outcome.facts` (parsed by the executor of row 12, supplied by a fake in the tests); the names of the facts are the
-contract between the two: `removals_listed`, `wrote_nothing`, `template_only_left`, `unfilled_placeholders`, `rulesets` (S5); `sha` of a push; `kept_roles`,
+contract between the two: `line` of the git step `S7.edit` (the new-file line number of the added line; S8 comments on it, because a review comment outside the
+diff is refused); `removals_listed`, `wrote_nothing`, `template_only_left`, `unfilled_placeholders`, `rulesets` (S5); `sha` of a push; `kept_roles`,
 `excluded_machine`, `excluded_edited_by_other`, `thread_ids`, `reply_posted` (S8); `lag_releases`, `created_branch`, `created_pr`, `pr_number`, `head_sha`,
 `draft`, `overwritten`, `overrides_honoured`, `seeded_files_changed`, `up_to_date`, `nothing_to_do`, `state_version`, `state_commit`, `tags` (S9, S10).
 """
+import json
+
+from . import e2e_graphql
 from . import e2e_policy as pol
 from . import e2e_scenario as scenario_lib
 
@@ -13,10 +17,12 @@ from . import e2e_scenario as scenario_lib
 class StepFailed(Exception):
     """A step of the table did not do what the run needs. The message is fixed text, never a response body."""
 
+
 RULESETS = ("main-protection", "release-tags")
-GRAPHQL_THREADS = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "
-                   "{ reviewThreads(first: 50) { nodes { id isResolved comments(first: 20) { nodes { databaseId body lastEditedAt author { login } "
-                   "editor { login } userContentEdits(first: 20) { totalCount } } } } } } } }")
+GRAPHQL_THREADS = e2e_graphql.THREADS
+# The checks that a PR waits for, by exact name: `pr-contract` is a workflow of its own, `quality-gate` is the aggregate of ci.yml (it needs the
+# legs `quality-gate-<arch>`, which are the jobs that run the gate script).
+REQUIRED = ("pr-contract", "quality-gate")
 
 
 def subset(want, got):
@@ -34,17 +40,27 @@ def subset(want, got):
 
 
 class PullPhases:
-    def wait_checks(self, sid, sha):
+    def legs(self):
+        return [f"quality-gate-{arch}" for arch in self.cfg.gate_arches]
+
+    def wait_checks(self, sid, sha, names=REQUIRED):
+        """Poll until every check in `names` exists, by its exact name, and is completed (the checks come from different workflows, so a list with
+        some of them is normal for a while). Returns {name: run} of all the runs listed; a name that never shows fails the step."""
         def done():
             body = self.call(sid, sha=sha, query="?per_page=100", ok="any").body
-            runs = body.get("check_runs", []) if isinstance(body, dict) else []
-            return runs if runs and all(r.get("status") == "completed" for r in runs) else None
-        runs, _ = self.poll(done, sid)
+            listed = body.get("check_runs", []) if isinstance(body, dict) else []
+            runs = {}
+            for run in listed:
+                if isinstance(run, dict) and isinstance(run.get("name"), str) and run.get("id", 0) >= runs.get(run["name"], {}).get("id", 0):
+                    runs[run["name"]] = run
+            return runs if all(runs.get(n, {}).get("status") == "completed" for n in names) else None
+        runs, count = self.poll(done, sid)
+        self.state.setdefault("polls", {})[sid] = count
         return runs
 
     @staticmethod
-    def conclusion(runs, prefix):
-        return next((r.get("conclusion") for r in runs if str(r.get("name", "")).startswith(prefix)), None)
+    def conclusion(runs, name):
+        return runs.get(name, {}).get("conclusion")
 
     def default(self):
         return self.state.get("run_default") or self.state["default_branch"]
@@ -65,7 +81,7 @@ class PullPhases:
         named = isinstance(printed, dict) and set(printed) == set(RULESETS) and all(isinstance(b, dict) for b in printed.values())
         self.check("S5.3", named, {"rulesets": sorted(printed) if isinstance(printed, dict) else None})
         if not named:
-            raise StepFailed("no ruleset was printed")
+            raise StepFailed("S5.init: no ruleset was printed")
         replies = {name: self.call("S5.create", body=printed[name], ok="any") for name in RULESETS}
         accepted = all(r.status == 201 for r in replies.values())
         self.check("S5.4", accepted, {"statuses": [pol.status_class(r.status) for r in replies.values()]},
@@ -92,19 +108,18 @@ class PullPhases:
         branch = self.state["init_branch"]
         self.git("S6.commit", branch=branch, message="Initialize the project")
         head = self.git("S6.push", branch=branch).facts["sha"]
-        body = self.script("S6.body").text or "-"
+        body = self.script_ok("S6.body").text or "-"
         pr = self.call("S6.open", body={"title": "Initialize the project", "head": branch, "base": self.default(), "body": body, "draft": True}).body
         n = pr["number"]
-        self.script("S6.tick", item="Plan item 1", pr=n)
-        self.script("S6.ready", pr=n)
+        self.script_ok("S6.tick", item="Plan item 1", pr=n)
+        self.script_ok("S6.ready", pr=n)
         shown = self.call("S6.read.pr", n=n).body
         early = self.call("S6.early-merge", n=n, body={"merge_method": "squash"}, ok="any")
         runs = self.wait_checks("S6.checks", head)
         approve = self.call("S6.approve", n=n, body={"event": "APPROVE", "body": "Approved by the end-to-end run."}, ok="any")
         merge = self.call("S6.merge", n=n, body={"merge_method": "squash"}, ok="any")
         tree = self.call("S6.tree", ref=self.default(), query="?recursive=1").body
-        names = {r.get("name"): r.get("conclusion") for r in runs}
-        self.rec.note("S6", "checks", names)
+        self.rec.note("S6", "checks", {name: run.get("conclusion") for name, run in runs.items()})
         self.check("S6.1", self.conclusion(runs, "pr-contract") == "success", {"pr_number": n, "conclusion": self.conclusion(runs, "pr-contract")})
         self.check("S6.2", self.conclusion(runs, "quality-gate") == "success", {"conclusion": self.conclusion(runs, "quality-gate")})
         self.check("S6.3", 400 <= early.status < 500, {"status_class": pol.status_class(early.status), "status": early.status})
@@ -119,25 +134,28 @@ class PullPhases:
         v = self.scenario["violation"]
         branch = v["branch"]
         self.git("S7.branch", branch=branch, base=self.default())
-        self.git("S7.edit", branch=branch, path=v["path"], line=v["add_line"], message="Edit an owned file")
+        line = self.git("S7.edit", branch=branch, path=v["path"], line=v["add_line"], message="Edit an owned file").facts.get("line")
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+            raise StepFailed("S7.edit: the executor reported no line number for the added line")
+        self.state["edit_line"] = line  # S8 comments on a line that is in the diff
         sha1 = self.git("S7.push", branch=branch).facts["sha"]
-        body = self.script("S7.body").text or "-"
+        body = self.script_ok("S7.body").text or "-"
         n = self.call("S7.open", body={"title": "Change an owned file", "head": branch, "base": self.default(), "body": body}).body["number"]
         self.state["change_pr"] = n
-        runs1 = self.wait_checks("S7.checks", sha1)
-        gate = next((r for r in runs1 if str(r.get("name", "")).startswith("quality-gate")), None)
+        runs1 = self.wait_checks("S7.checks", sha1, (*REQUIRED, *self.legs()))
+        gate = runs1.get("quality-gate", {})
         messages = []
-        if gate is not None and gate.get("conclusion") == "failure":
-            found = self.call("S7.annotations", id=gate["id"]).body
-            messages = [a.get("message") for a in found] if isinstance(found, list) else []
+        for leg in self.legs():  # the jobs that run the gate script; their annotations are where a finding can show
+            if runs1[leg].get("conclusion") == "failure":
+                found = self.call("S7.annotations", id=runs1[leg]["id"]).body
+                messages += [a.get("message") for a in found if isinstance(a, dict)] if isinstance(found, list) else []
         expected = scenario_lib.substitute(v["expected_message"], {"path": v["path"]}, ("path",))
         self.rec.note("S7", "message", messages[:3])
-        self.check("S7.1", gate is not None and gate.get("conclusion") == "failure", {"conclusion": gate.get("conclusion") if gate else None,
-                                                                                   "findings": len(messages)})
+        self.check("S7.1", gate.get("conclusion") == "failure", {"conclusion": gate.get("conclusion"), "findings": len(messages)})
         self.check("S7.2", expected in messages, {"message": messages[0] if messages else None})
         self.check("S7.3", self.conclusion(runs1, "pr-contract") is not None, {"conclusion": self.conclusion(runs1, "pr-contract")})
         reason = scenario_lib.substitute(v["override_pr"], {"pr": n}, ("pr",))
-        entry = f'[[override]]\npath = "{v["path"]}"\nreason = "{v["override_reason"]}"\npr = "{reason}"\n'
+        entry = f"[[override]]\npath = {json.dumps(v['path'])}\nreason = {json.dumps(v['override_reason'])}\npr = {json.dumps(reason)}\n"
         self.git("S7.override", branch=branch, path=".template/overrides.toml", content=entry, message="Declare the override")
         sha2 = self.git("S7.push2", branch=branch).facts["sha"]
         runs2 = self.wait_checks("S7.checks", sha2)
@@ -163,10 +181,11 @@ class PullPhases:
         n = self.state["change_pr"]
         for role, sid in (("approver", "S8.approver.review"), ("machine", "S8.machine.review")):
             self.call(sid, n=n, body={"event": "COMMENT", "body": f"Review by the {role}.",
-                                      "comments": [{"path": v["path"], "line": 1, "body": f"A remark by the {role}."}]})
+                                      "comments": [{"path": v["path"], "line": self.state["edit_line"], "side": "RIGHT",
+                                                    "body": f"A remark by the {role}."}]})
         threads = {t["role"]: t for t in self.read_threads(n)}
         if "approver" not in threads or "machine" not in threads:
-            raise StepFailed("the review threads were not created")
+            raise StepFailed("S8.review: the review threads were not created")
         first = self.script("S8.list", pr=n)
         self.check("S8.1", "approver" in first.facts.get("kept_roles", []) and "machine" not in first.facts.get("kept_roles", []),
                    {"kept_roles": first.facts.get("kept_roles")})
@@ -195,11 +214,11 @@ class PullPhases:
         self.rec.note("S8", "edited_comment", {"lastEditedAt_present": mine.get("last_edited", False), "editor_present": mine.get("editor", False),
                                                "edit_records": mine.get("edits", 0),
                                                "updated_at_present": [bool((s.body or {}).get("updated_at")) for s in stamps]})
+        self.check("S8.7", not any(t["resolved"] for t in final), {"threads": len(final), "resolved": sum(t["resolved"] for t in final)})
         # The override entry of S7 is on the change PR's branch; S9 can honour it only from the default branch, so the change PR merges here.
         self.wait_checks("S8.checks", sha)
         self.call("S8.approve", n=n, body={"event": "APPROVE", "body": "Approved by the end-to-end run."})
         self.call("S8.merge", n=n, body={"merge_method": "squash"})
-        self.check("S8.7", not any(t["resolved"] for t in final), {"threads": len(final), "resolved": sum(t["resolved"] for t in final)})
 
     # -- S9
     def s9(self):
@@ -219,18 +238,18 @@ class PullPhases:
         check = self.script("S9.check")
         dry = self.script("S9.dry-run", tag=tag2)
         sync = self.script("S9.sync", tag=tag2)
-        n = sync.facts.get("pr_number")
-        if sync.exit_code != 0 or not isinstance(n, int):
-            raise StepFailed("template-sync did not open a PR")
-        self.script("S9.ready", pr=n)
+        self.check("S9.1", check.facts.get("lag_releases") == 1, {"lag_releases": check.facts.get("lag_releases")})
+        self.check("S9.2", dry.exit_code == 0 and dry.facts.get("created_branch") is False and dry.facts.get("created_pr") is False, {"exit_code": dry.exit_code})
+        n, head = sync.facts.get("pr_number"), sync.facts.get("head_sha")
+        if sync.exit_code != 0 or not isinstance(n, int) or not isinstance(head, str):
+            raise StepFailed("S9.sync: template-sync did not open a PR")
+        self.script_ok("S9.ready", pr=n)
         shown = self.call("S9.read.pr", n=n).body
-        runs = self.wait_checks("S9.checks", sync.facts["head_sha"])
+        runs = self.wait_checks("S9.checks", head)
         approve = self.call("S9.approve", n=n, body={"event": "APPROVE", "body": "Approved by the end-to-end run."}, ok="any")
         merge = self.call("S9.merge", n=n, body={"merge_method": "squash"}, ok="any")
         listed = self.git("S9.tag-read", repo=self.tpl_name)
         want = self.scenario["expected_sync"]
-        self.check("S9.1", check.facts.get("lag_releases") == 1, {"lag_releases": check.facts.get("lag_releases")})
-        self.check("S9.2", dry.exit_code == 0 and dry.facts.get("created_branch") is False and dry.facts.get("created_pr") is False, {"exit_code": dry.exit_code})
         self.check("S9.3", sync.facts.get("draft") is True and shown.get("draft") is False, {"pr_number": n})
         self.check("S9.4", self.conclusion(runs, "pr-contract") == "success" and self.conclusion(runs, "quality-gate") == "success",
                    {"pr_contract": self.conclusion(runs, "pr-contract"), "quality_gate": self.conclusion(runs, "quality-gate")})

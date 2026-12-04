@@ -7,14 +7,11 @@ No network, no process, no token: the fake is a loopback server and the policy c
 import re
 
 import helpers  # noqa: F401
+from operator_lib import e2e_graphql as graphql
 from operator_lib.e2e_engine import Executors, Outcome, table_sub
 
 SEEDED = ".template/state.toml"
-THREADS = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "
-           "{ reviewThreads(first: 50) { nodes { id isResolved comments(first: 20) { nodes { databaseId body lastEditedAt author { login } "
-           "editor { login } userContentEdits(first: 20) { totalCount } } } } } } } }")
-READY = "mutation($owner: String!, $name: String!, $number: Int!) { markPullRequestReadyForReview(input: {number: $number}) { pullRequest { isDraft } } }"
-REPLY = "mutation($thread: String!, $body: String!) { addPullRequestReviewThreadReply(input: {thread: $thread, body: $body}) { comment { id } } }"
+READY, REPLY = graphql.TEMPLATE_READY, graphql.TEMPLATE_REPLY
 
 
 def template_files(prod):
@@ -26,7 +23,7 @@ def template_files(prod):
         ".github/CODEOWNERS": ("100644", f"* @{prod.approver_login}\n".encode()),
         "config/project.yaml": ("100644", config.encode()),
         ".claude/rules/bash.md": ("100644", b"# Bash\n- Use set -euo pipefail.\n"),
-        ".claude/rules/workflows.md": ("100644", b"# Workflows\n- Pin every action.\n"),
+        ".claude/rules/workflows.md": ("100644", ("# Workflows\n" + "".join(f"- Rule {i} of the workflows.\n" for i in range(1, 13))).encode()),
         "scripts/tool": ("100755", b"#!/bin/sh\nexit 0\n"),
         "assets/logo.bin": ("100644", b"\x89PNG\0\1\2\3"),
         "template-dev/e2e/scenario.toml": ("100644", b"schema_version = 1\n"),
@@ -48,6 +45,7 @@ class FakeExecutors(Executors):
         self.local = None
         self.last_pr = None
         self.invocations = []
+        self.written = {}   # path -> text of the files that the engine itself composed and committed
 
     # -- helpers
     def repo(self, name):
@@ -82,11 +80,17 @@ class FakeExecutors(Executors):
         replies = []
         for call in step.calls:
             body = (bodies or {}).get((call.method, call.template))
+            body = body(replies) if callable(body) else body
             replies.append(self.client.request(call.role, call.method, table_sub(call.template, values), body))
         return replies
 
     # -- git
     def git(self, step, params):
+        outcome = self._git(step, params)
+        outcome.facts.update(self.facts.get(step.sid, {}))
+        return outcome
+
+    def _git(self, step, params):
         if step.sid == self.interrupt_at:
             raise KeyboardInterrupt
         if step.sid in self.fail:
@@ -102,7 +106,10 @@ class FakeExecutors(Executors):
         elif sid == "S7.edit" or sid == "S8.fix":
             self.local["files"][params["path"]] += (params["line"] + "\n").encode()
             self.commit(params["message"])
+            if sid == "S7.edit":
+                return Outcome(0, "", {"line": len(self.local["files"][params["path"]].decode().splitlines())})
         elif sid == "S7.override":
+            self.written[params["path"]] = params["content"]
             self.local["files"][params["path"]] = params["content"].encode()
             self.commit(params["message"])
         elif sid == "S6.commit":
@@ -157,12 +164,12 @@ class FakeExecutors(Executors):
         return Outcome(0, "", {})
 
     def form_checkpoint_ready(self, step, params):
-        body = {"query": READY, "variables": {"owner": self.owner, "name": self.run, "number": params["pr"]}}
+        body = lambda replies: {"query": READY, "variables": {"id": replies[0].body["node_id"]}}  # noqa: E731
         self.rest(step, {("POST", "/graphql"): body}, n=params["pr"])
         return Outcome(0, "", {})
 
     def threads(self, step, params):
-        body = {"query": THREADS, "variables": {"owner": self.owner, "name": self.run, "number": params["pr"]}}
+        body = {"query": graphql.TEMPLATE_THREADS, "variables": {"owner": self.owner, "name": self.run, "number": params["pr"]}}
         reply = self.rest(step, {("POST", "/graphql"): body}, n=params["pr"])[-1].body
         nodes = reply["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
         kept, machine, other = [], 0, 0

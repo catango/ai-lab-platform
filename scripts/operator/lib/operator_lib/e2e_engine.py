@@ -13,7 +13,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from pr_contract.errors import ApiError
+from pr_contract.errors import ApiError, NotFound
 
 from . import e2e_phases as phases
 from . import e2e_policy as pol
@@ -23,6 +23,15 @@ from . import e2e_scenario as scenario_lib
 from . import e2e_table as table
 from . import githubstate
 from .e2e_engine_pr import PullPhases, StepFailed
+
+
+# What ends a step: a refusal of the run's own rules, a failed call, or a response that does not have the shape that the step reads.
+FAILURES = (StepFailed, pol.PolicyViolation, pol.RateLimited, ApiError, NotFound, KeyError, TypeError, AttributeError, IndexError, ValueError)
+
+
+def describe(error):
+    """Fixed text for the report: the message of our own exceptions, the type name of anything else (never a value of a response)."""
+    return str(error) if isinstance(error, (StepFailed, pol.PolicyViolation)) else type(error).__name__
 
 
 @dataclass
@@ -58,6 +67,20 @@ class Config:
     polls: int = 60
     interval: float = 5.0
     tool: dict = field(default_factory=dict)
+    gate_arches: tuple = ("amd64",)   # the legs of ci.yml are named quality-gate-<arch>
+
+
+UNSUPPORTED_STATUS = (403, 422)
+
+
+def diff_group(key):
+    """The write that a difference needs: settings and the two secret-scanning flags share one PATCH, each other flag and each Actions group has its own."""
+    if key.startswith("settings.") or key in ("is_template", "security.secret_scanning", "security.secret_scanning_push_protection"):
+        return "patch"
+    if key.startswith("actions."):
+        name = key[len("actions."):]
+        return next((g for g, keys in githubstate.ACTIONS_GROUPS.items() if name in keys), key)
+    return key
 
 
 def blob_sha(data):
@@ -113,8 +136,8 @@ class Engine(PullPhases):
                 getattr(self, phase.id.lower())()
                 if any(self.rec.results.get(c.id, {}).get("result") == "fail" for c in phase.checks):
                     self.broken.add(phase.id)
-            except (StepFailed, pol.PolicyViolation, pol.RateLimited, ApiError) as error:
-                self.fail_next(phase, str(error) if isinstance(error, (StepFailed, pol.PolicyViolation)) else type(error).__name__)
+            except FAILURES as error:
+                self.fail_next(phase, describe(error))
                 self.broken.add(phase.id)
                 if isinstance(error, pol.RateLimited):
                     self.stop = True
@@ -127,8 +150,10 @@ class Engine(PullPhases):
 
     def fail_next(self, phase, message):
         pending = [c for c in phase.checks if c.id not in self.rec.results]
-        if pending:
+        failed = any(self.rec.results.get(c.id, {}).get("result") == "fail" for c in phase.checks)
+        if pending and not failed:  # the assertion that the step belongs to; when one has failed already, the rest is skipped, not failed
             self.rec.record(pending[0].id, "fail", {}, error=message)
+        self.rec.note(phase.id, "stopped", message)  # also where every assertion was evaluated already (a step after the last one failed)
         self.skip_rest(phase, "an earlier step of the phase failed")
 
     def skip_rest(self, phase, reason):
@@ -177,6 +202,13 @@ class Engine(PullPhases):
 
     def git(self, sid, **params):
         outcome = self.executors.git(phases.STEPS[sid], params)
+        if outcome.exit_code != 0:
+            raise StepFailed(f"{sid}: exit {outcome.exit_code}")
+        return outcome
+
+    def script_ok(self, sid, **params):
+        """A script whose success the later steps need (no assertion reads its facts): a non-zero exit ends the step."""
+        outcome = self.script(sid, **params)
         if outcome.exit_code != 0:
             raise StepFailed(f"{sid}: exit {outcome.exit_code}")
         return outcome
@@ -303,20 +335,29 @@ class Engine(PullPhases):
         state, (diffs, _) = read()
         if not state.reachable:
             raise StepFailed("S3: the repository cannot be read")
-        refused = 0
-        for step in githubstate.build_steps(view, self.scope.owner, self.run_name, desired, diffs, state, ""):
-            try:
-                step.apply()
-            except ApiError:
-                refused += 1
+        unsupported, refused, broken = set(), 0, 0
+        for group in dict.fromkeys(diff_group(d.key) for d in diffs):
+            mine = [d for d in diffs if diff_group(d.key) == group]
+            for step in githubstate.build_steps(view, self.scope.owner, self.run_name, desired, mine, state, ""):
+                try:
+                    step.apply()
+                except NotFound:
+                    unsupported.update(d.key for d in mine)
+                    refused += 1
+                except pol.HttpStatus as error:
+                    if error.status in UNSUPPORTED_STATUS:  # GitHub does not offer the setting to this account or repository
+                        unsupported.update(d.key for d in mine)
+                        refused += 1
+                    else:
+                        broken += 1
+                except ApiError:
+                    broken += 1  # a server failure or a network error is not "unsupported"
         state2, (left, unknown) = read()
-        unsupported = sorted(k for k, v in state2.values.items() if v == githubstate.UNKNOWN)
-        self.rec.note("S3", "unsupported", unsupported)
-        refused_keys = [d.key for d in left] if refused else []
-        failed = [d.key for d in left if d.key not in refused_keys]
-        self.rec.note("S3", "unsupported", sorted(set(unsupported) | set(refused_keys)))
-        self.check("S3.1", not failed, {"differences": len(failed), "applied": len(diffs) - len(refused_keys)})
-        self.check("S3.2", len(unsupported) == unknown, {"unsupported": len(unsupported) + len(refused_keys), "refused_writes": refused})
+        unreadable = sorted(k for k, v in state2.values.items() if v == githubstate.UNKNOWN)
+        failed = [d.key for d in left if d.key not in unsupported]
+        self.rec.note("S3", "unsupported", sorted(set(unreadable) | unsupported))
+        self.check("S3.1", not failed, {"differences": len(failed), "applied": len(diffs) - len(unsupported), "failed_writes": broken})
+        self.check("S3.2", len(unreadable) == unknown, {"unsupported": len(unreadable) + len(unsupported), "refused_writes": refused})
 
     # -- S4
     def s4(self):
@@ -324,15 +365,15 @@ class Engine(PullPhases):
         logins = {"machine": self.cfg.typed["machine"], "approver": self.cfg.typed["approver"]}
         for role in ("machine", "approver"):
             self.call("S4.invite", login=logins[role], body={"permission": "push"})
-        found = {}
+        found, counts = {}, {}
         for role in ("machine", "approver"):
             sid = f"S4.list.{role}"
 
             def listed(role=role, sid=sid):
                 items = self.call(sid, ok="any").body
                 return next((i for i in items if (i.get("repository") or {}).get("full_name") == f"{owner}/{run}"), None) if isinstance(items, list) else None
-            found[role], _ = self.poll(listed, sid)
-        self.check("S4.1", True, {"polls_per_account": 1})
+            found[role], counts[role] = self.poll(listed, sid)
+        self.check("S4.1", True, {"polls": counts})
         pending = self.call("S4.pending").body
         invitees = {(i.get("invitee") or {}).get("login") for i in pending} if isinstance(pending, list) else set()
         self.check("S4.2", set(logins.values()) <= invitees and all(i.get("state", "pending") == "pending" for i in pending), {"pending": len(invitees)})
@@ -353,13 +394,13 @@ class Engine(PullPhases):
                 if topics.status == 404:
                     continue
                 self.call(f"S11.delete.{sid}")
-            except (StepFailed, pol.PolicyViolation, pol.RateLimited, ApiError):
+            except FAILURES:
                 leftover.append(name)
         absent = []
         for name, sid in ((self.run_name, "run"), (self.tpl_name, "tpl")):
             try:
                 absent.append(self.call(f"S11.get.{sid}", ok="any").status == 404)
-            except (pol.RateLimited, ApiError, pol.PolicyViolation):
+            except FAILURES:
                 absent.append(False)
         message = "leftover: run --cleanup e2e-"
         self.check("S11.1", all(absent) and not leftover, {"deleted": sum(absent), "leftover": len(leftover)}, error=message)
@@ -367,7 +408,7 @@ class Engine(PullPhases):
             mine = self.call("S11.list.owner", query="?affiliation=owner&sort=created&direction=desc&per_page=100").body
             invitations = {role: self.call(f"S11.inv.{role}").body for role in ("approver", "machine")}
             repos = {role: self.call(f"S11.repos.{role}", query="?affiliation=collaborator&per_page=100").body for role in ("approver", "machine")}
-        except (StepFailed, pol.PolicyViolation, pol.RateLimited, ApiError):
+        except FAILURES:
             self.fail_next(phases.BY_ID["S11"], message)
             return
         names = {self.run_name, self.tpl_name}

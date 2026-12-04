@@ -3,6 +3,8 @@
 # from GitHub's documented response shapes (nothing is recorded) and carry no identity. They are not verified against the real API.
 
 [default]
+# The gate's findings are an annotation of the leg `quality-gate-amd64`. That is the template change that the review of the engine asks the
+# approver to decide on; at v0.1.0 the gate writes findings to stdout and the step summary only (see `real-gate-shape`).
 
 # A check that goes red where the design expects green: the init PR's quality-gate fails.
 [red-check]
@@ -31,3 +33,8 @@ owner_type = "Organization"
 # Every request is answered with a redirect: the client must not follow it.
 [redirect]
 redirect = true
+
+# The gate as the template writes it at v0.1.0: the leg's only annotation is "Process completed with exit code 1.", the finding is not an
+# annotation, so S7.2 cannot read it through the API calls of the policy table.
+[real-gate-shape]
+real_gate_shape = true

@@ -9,6 +9,7 @@ A merge needs a ready pull request, an approval by someone but the author, and g
 makes a tag creation by anyone but the owner a 422.
 """
 import base64
+import difflib
 
 _R = r"/repos/(?P<owner>[^/]+)/(?P<repo>[^/]+)"
 OWNED = ".claude/"
@@ -69,15 +70,23 @@ class PullRoutes:
         return sorted(p for p in files if p.startswith(OWNED) and sha_of[p] not in known.get(p, set()) and f'"{p}"' not in overrides)
 
     def check_runs(self, repo, sha):
+        """The runs of ci.yml and pr-contract.yml as at v0.1.0 of the template: `pr-contract` (a workflow of its own), `plan`, the leg
+        `quality-gate-amd64` that runs the gate script, and the aggregate `quality-gate` that only needs the others. The gate writes its findings to
+        stdout and the step summary, so by default the leg's annotation is only the exit line (`real_gate_shape`); the fixture default assumes the
+        template change that makes the gate write an annotation per finding (a decision of the approver, point of the review)."""
         if sha not in repo["checks"]:
             drift = self.owned_drift(repo, sha) if sha in repo["commits"] else []
             first = [s for (name, b, s) in self.pushes if name == repo["name"]][:1] == [sha]
             red = self.b.get("red_check") == "init" and first
-            repo["checks"][sha] = {"polls": 0, "runs": [
-                {"id": self.new_id(), "name": "pr-contract", "conclusion": "failure" if self.b.get("red_pr_contract") else "success", "annotations": []},
-                {"id": self.new_id(), "name": "quality-gate", "conclusion": "failure" if drift or red else "success",
-                 "annotations": [{"path": p, "message": f"{p}:1: owned file changed without an entry in .template/overrides.toml"} for p in drift]
-                                + ([{"path": "x", "message": "the gate was switched red"}] if red else [])}]}
+            failing = bool(drift or red)
+            exit_line = [{"path": ".github", "message": "Process completed with exit code 1."}]
+            findings = [{"path": p, "message": f"{p}:1: owned file changed without an entry in .template/overrides.toml"} for p in drift]
+            leg_notes = exit_line if self.b.get("real_gate_shape") else (findings or exit_line)
+            ok = lambda name, notes=(): {"id": self.new_id(), "name": name, "conclusion": "success", "annotations": list(notes)}  # noqa: E731
+            runs = [{**ok("pr-contract"), "conclusion": "failure" if self.b.get("red_pr_contract") else "success"}, ok("plan"),
+                    {**ok("quality-gate-amd64"), "conclusion": "failure" if failing else "success", "annotations": leg_notes if failing else []},
+                    {**ok("quality-gate"), "conclusion": "failure" if failing else "success", "annotations": exit_line if failing else []}]
+            repo["checks"][sha] = {"polls": 0, "runs": runs}
         return repo["checks"][sha]
 
     def r_checks(self, login, g, body, q):
@@ -86,10 +95,12 @@ class PullRoutes:
             return 404, {"message": "Not Found"}
         entry = self.check_runs(repo, g["sha"])
         entry["polls"] += 1
-        done = entry["polls"] > 1
-        return 200, {"total_count": len(entry["runs"]), "check_runs": [
-            {"id": r["id"], "name": r["name"], "status": "completed" if done else "in_progress", "conclusion": r["conclusion"] if done else None}
-            for r in entry["runs"]]}
+        # One workflow at a time, as they start: the first poll shows pr-contract only, the second adds ci.yml's first jobs (the leg still running),
+        # the third has everything.
+        shown = entry["runs"][:1] if entry["polls"] == 1 else entry["runs"][:3] if entry["polls"] == 2 else entry["runs"]
+        listed = [{"id": r["id"], "name": r["name"], "status": "in_progress" if entry["polls"] == 2 and r["name"].startswith("quality-gate") else "completed",
+                   "conclusion": None if entry["polls"] == 2 and r["name"].startswith("quality-gate") else r["conclusion"]} for r in shown]
+        return 200, {"total_count": len(listed), "check_runs": listed}
 
     def r_annotations(self, login, g, body, q):
         repo = self.repo(g)
@@ -106,7 +117,7 @@ class PullRoutes:
 
     # -- pull requests
     def pull_json(self, repo, pr):
-        return {"number": pr["number"], "state": pr["state"], "draft": pr["draft"], "merged": pr["merged"], "title": pr["title"], "body": pr["body"],
+        return {"number": pr["number"], "node_id": f"PR_{repo['name']}_{pr['number']}", "state": pr["state"], "draft": pr["draft"], "merged": pr["merged"], "title": pr["title"], "body": pr["body"],
                 "user": {"login": pr["author"]}, "head": {"ref": pr["head"], "sha": repo["refs"].get(f"refs/heads/{pr['head']}")},
                 "base": {"ref": pr["base"]}}
 
@@ -170,11 +181,28 @@ class PullRoutes:
                 return 422, {"message": "Can not approve your own pull request"}
             pr["approved"] = True
         for item in body.get("comments", []):
+            if item.get("line") not in self.diff_lines(repo, pr, item.get("path")):
+                return 422, {"message": "Validation Failed: pull_request_review_thread.line must be part of the diff"}
+        for item in body.get("comments", []):
             cid = self.new_id()
             comment = {"id": cid, "thread": f"PRRT_{cid}", "pr": pr["number"], "author": login, "body": item["body"], "path": item["path"],
                        "created": self.tick(), "updated": None, "editor": None, "edits": 0, "replies": []}
             repo["comments"][cid] = comment
         return 200, {"id": self.new_id(), "state": "APPROVED" if body.get("event") == "APPROVE" else "COMMENTED"}
+
+    def diff_lines(self, repo, pr, path):
+        """The new-file lines of `path` that the PR's diff shows: the added or changed lines and three lines of context around them."""
+        head, base = repo["refs"][f"refs/heads/{pr['head']}"], self.head(repo, pr["base"])
+        after = self.files_of(repo, head).get(path)
+        if after is None:
+            return set()
+        before = self.files_of(repo, base).get(path, b"").decode().splitlines()
+        after = after.decode().splitlines()
+        shown = set()
+        for tag, _, _, j1, j2 in difflib.SequenceMatcher(None, before, after).get_opcodes():
+            if tag != "equal":
+                shown.update(range(max(1, j1 + 1 - 3), min(len(after), j2 + 3) + 1))
+        return shown
 
     def tick(self):
         self.clock = getattr(self, "clock", 0) + 1
@@ -201,16 +229,18 @@ class PullRoutes:
     def r_graphql(self, login, g, body, q):
         query, variables = (body or {}).get("query", ""), (body or {}).get("variables") or {}
         repo = self.repos.get(f"{variables.get('owner', '')}/{variables.get('name', '')}") or next(iter(self.repos_of_login(login)), None)
+        node = str(variables.get("id", ""))
         if "reviewThreads" in query:
-            return 200, {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": self.thread_nodes(repo, int(variables.get("number", 0)))}}}}}
+            return 200, {"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                                                                                          "nodes": self.thread_nodes(repo, int(variables.get("number", 0)))}}}}}
         if "markPullRequestReadyForReview" in query:
-            pr = repo["pulls"].get(int(variables.get("number", 0))) if repo else None
+            pr = next((p for r in self.repos.values() for p in r["pulls"].values() if f"PR_{r['name']}_{p['number']}" == node), None)
             if not pr:
                 return 200, {"errors": [{"message": "not found"}]}
             pr["draft"] = False
             return 200, {"data": {"markPullRequestReadyForReview": {"pullRequest": {"isDraft": False}}}}
         if "addPullRequestReviewThreadReply" in query:
-            comment = next((c for c in repo["comments"].values() if c["thread"] == variables.get("thread")), None) if repo else None
+            comment = next((c for r in self.repos.values() for c in r["comments"].values() if c["thread"] == variables.get("thread")), None)
             if not comment:
                 return 200, {"errors": [{"message": "not found"}]}
             comment["replies"].append({"id": self.new_id(), "author": login, "body": variables.get("body", "")})

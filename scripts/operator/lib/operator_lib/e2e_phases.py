@@ -235,8 +235,8 @@ PHASES = (
         Git("S7.push", "machine", "push", "git push", "gitpush"),
         script("S7.body", "machine", "body-change"),
         r("S7.open", "machine POST /repos/{owner}/{run}/pulls"),
-        r("S7.checks", "machine GET /repos/{owner}/{run}/commits/{sha}/check-runs", times=4, note="polled, once per head"),
-        r("S7.annotations", "machine GET /repos/{owner}/{run}/check-runs/{id}/annotations", note="the message of the failing check"),
+        r("S7.checks", "machine GET /repos/{owner}/{run}/commits/{sha}/check-runs", times=4, note="polled, once per head, until pr-contract, quality-gate, and the legs exist and are completed"),
+        r("S7.annotations", "machine GET /repos/{owner}/{run}/check-runs/{id}/annotations", note="the annotations of the leg quality-gate-<arch>, the job that runs the gate script"),
         Git("S7.override", "machine", "commit", "create .template/overrides.toml with the one entry, git commit"),
         Git("S7.push2", "machine", "push", "git push", "gitpush"),
     ), (
@@ -269,7 +269,7 @@ PHASES = (
         Check("S8.6", "the reply is posted on the approver's thread"),
         Check("S8.7", "the script resolved no thread"),
     )),
-    Phase("S9", "Second release and sync PR", ("S6",), ("G-5", "G-7"), (
+    Phase("S9", "Second release and sync PR", ("S6", "S8"), ("G-5", "G-7"), (
         r("S9.tree", "owner POST /repos/{owner}/{tpl}/git/trees", note="base_tree is the first tree; the release's edits only"),
         r("S9.commit", "owner POST /repos/{owner}/{tpl}/git/commits", note="version 0.0.2, parent is the first commit"),
         r("S9.ref", "owner PATCH /repos/{owner}/{tpl}/git/refs/heads/{ref}"), r("S9.tag", "owner POST /repos/{owner}/{tpl}/git/refs"),

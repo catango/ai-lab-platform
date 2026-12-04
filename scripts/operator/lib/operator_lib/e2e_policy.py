@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from pr_contract.errors import ApiError, NotFound
 
+from . import e2e_graphql as graphql
 from . import e2e_table as table
 from . import github
 from .httpclient import Reply
@@ -35,6 +36,14 @@ class PolicyViolation(Exception):
     def __init__(self, guard, message):
         super().__init__(f"{guard}: {message}")
         self.guard = guard
+
+
+class HttpStatus(ApiError):
+    """An HTTP refusal (4xx but 404, or 5xx) read through a `RoleView`; `status` lets a caller tell a refused feature from a server failure."""
+
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.status = status
 
 
 class RateLimited(Exception):
@@ -174,13 +183,11 @@ class PolicyClient:
         return reply
 
     def _check_graphql(self, body):
-        variables = body.get("variables") if isinstance(body, dict) else None
-        if isinstance(variables, dict):
-            owner, name = variables.get("owner"), variables.get("name")
-            if (owner is not None and owner != self.scope.owner) or (name is not None and name != self.scope.run):
-                raise PolicyViolation("G-5", "the query names a repository outside this run")
-            if (owner is None) != (name is None):
-                raise PolicyViolation("G-5", "the query names half a repository")
+        if not isinstance(self.scope, RunScope):
+            raise PolicyViolation("G-5", "the janitor sends no GraphQL")
+        found = graphql.violation(body, self.scope.owner, self.scope.run)
+        if found:
+            raise PolicyViolation(*found)
 
     def _check_delete(self, role, groups):
         name, owner = groups.get("run") or groups.get("tpl"), groups.get("owner")
@@ -214,5 +221,5 @@ class RoleView:
         if reply.status == 404:
             raise NotFound("not found")
         if reply.status >= 400:
-            raise ApiError(f"HTTP {reply.status}")
+            raise HttpStatus(reply.status)
         return reply.body

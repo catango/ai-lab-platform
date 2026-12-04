@@ -4,11 +4,13 @@ an interrupt cleans up, and the engine library holds no entry point and no netwo
 import ast
 import json
 import pathlib
+import tomllib
 import unittest
 
 import e2e_helpers as h
 import e2e_run as run
 from operator_lib import e2e_phases as phases
+from operator_lib.e2e_engine_pr import PullPhases
 from operator_lib import e2e_plan as plan
 from operator_lib import e2e_pseudo as pseudo
 from operator_lib import e2e_report as rep
@@ -178,6 +180,117 @@ class Failures(unittest.TestCase):
                 result = run.run_engine(facts={sid: facts})
                 self.assertEqual("fail", result.results()[check])
                 self.assert_cleaned(result)
+
+
+def error_of(result, check):
+    return next(c for p in result.report["phases"] for c in p["assertions"] if c["id"] == check).get("error")
+
+
+class Review(unittest.TestCase):
+    """Findings of the review of PR 91 on the engine."""
+
+    def test_the_inline_comments_are_on_the_line_the_change_pr_added(self):
+        result = run.run_engine()
+        line = result.engine.state["edit_line"]
+        self.assertGreater(line, 3)
+        self.assertEqual("pass", result.phase_results()["S8"])
+
+    def test_a_comment_on_a_line_outside_the_diff_is_refused_with_422_and_fails_the_phase(self):
+        result = run.run_engine(facts={"S7.edit": {"line": 1}})
+        self.assertEqual("fail", result.results()["S8.1"])
+        self.assertIn(422, [c.status for c in result.client.calls if c.template.endswith("/reviews")])
+        self.assertEqual("skip", result.phase_results()["S9"])
+
+    def test_an_executor_that_reports_no_line_fails_s7(self):
+        result = run.run_engine(facts={"S7.edit": {"line": None}})
+        self.assertEqual("fail", result.phase_results()["S7"])
+
+    def test_the_gate_as_the_template_writes_it_hides_the_finding_from_the_annotations(self):
+        result = run.run_engine("real-gate-shape")
+        self.assertEqual("pass", result.results()["S7.1"])
+        self.assertEqual("fail", result.results()["S7.2"])
+        self.assertEqual("skip", result.phase_results()["S8"])
+        self.assertEqual("pass", result.phase_results()["S11"])
+
+    def test_checks_are_matched_by_exact_name(self):
+        runs = {"quality-gate-amd64": {"conclusion": "failure"}}
+        self.assertIsNone(PullPhases.conclusion(runs, "quality-gate"))
+        self.assertEqual("failure", PullPhases.conclusion(runs, "quality-gate-amd64"))
+
+    def test_the_run_waits_until_both_workflows_have_reported(self):
+        result = run.run_engine()
+        self.assertEqual(3, result.engine.state["polls"]["S6.checks"])
+        self.assertEqual("pass", result.results()["S6.1"])
+
+    def test_a_partial_list_of_checks_is_not_a_result(self):
+        result = run.run_engine(polls=2)
+        self.assertEqual("fail", result.results()["S6.1"])
+        self.assertIn("did not happen in time", error_of(result, "S6.1"))
+        self.assertEqual("skip", result.results()["S6.2"])
+
+    def test_a_malformed_body_is_a_failed_assertion_with_the_type_name_only(self):
+        cases = {"S6": ("POST", "/pulls", 201, {"unexpected": 1}), "S1": ("POST", "/git/commits", 201, "text"), "S5": ("GET", "/rulesets", 200, [{"x": 1}])}
+        for phase, case in cases.items():
+            with self.subTest(phase=phase):
+                result = run.run_engine(setup=fail_requests(case))
+                self.assertEqual("fail", result.phase_results()[phase])
+                self.assertEqual("pass", result.phase_results()["S11"])
+                self.assertEqual([], e2e_repos(result))
+                rep.validate(result.report)
+                text = json.dumps(result.report)
+                self.assertTrue(any(name in text for name in ("KeyError", "TypeError")))
+                self.assertNotIn("unexpected", text)
+
+    def test_a_refused_setting_is_unsupported_but_a_server_error_or_a_dropped_connection_fails_s3(self):
+        for status, expected in ((403, "pass"), (422, "pass"), (404, "pass"), (500, "fail"), (503, "fail"), (0, "fail")):
+            with self.subTest(status=status):
+                result = run.run_engine(setup=fail_requests(("PUT", "/vulnerability-alerts", status)))
+                self.assertEqual(expected, result.results()["S3.1"])
+
+    def test_one_refused_write_does_not_hide_another_failed_write(self):
+        result = run.run_engine(setup=fail_requests(("PUT", "/vulnerability-alerts", 403), ("PUT", "/automated-security-fixes", 500)))
+        self.assertEqual("fail", result.results()["S3.1"])
+
+    def test_s8_7_is_recorded_before_the_merge_and_a_failed_merge_is_noted(self):
+        result = run.run_engine(setup=fail_requests(("PUT", "/pulls/2/merge", 405)))
+        self.assertEqual("pass", result.results()["S8.7"])
+        self.assertEqual("skip", result.phase_results()["S9"])
+        self.assertEqual("fail", result.report["run"]["result"])
+        self.assertIn("S8.merge: HTTP 405", result.report["facts"]["S8"]["stopped"])
+
+    def test_s9_needs_the_review_round(self):
+        self.assertEqual(("S6", "S8"), phases.BY_ID["S9"].needs)
+
+    def test_a_failed_s5_3_fails_one_assertion_and_skips_the_rest(self):
+        result = run.run_engine(facts={"S5.init": {"rulesets": {}}})
+        self.assertEqual("fail", result.results()["S5.3"])
+        self.assertEqual("skip", result.results()["S5.4"])
+
+    def test_s9_1_and_s9_2_are_recorded_although_the_sync_failed(self):
+        result = run.run_engine(fail={"S9.sync": 1})
+        self.assertEqual(("pass", "pass"), (result.results()["S9.1"], result.results()["S9.2"]))
+        self.assertEqual("fail", result.results()["S9.3"])
+        self.assertEqual("skip", result.results()["S9.4"])
+
+    def test_a_script_that_exits_non_zero_without_an_assertion_ends_the_step(self):
+        for sid, phase in (("S6.tick", "S6"), ("S6.ready", "S6"), ("S6.body", "S6"), ("S7.body", "S7"), ("S9.ready", "S9")):
+            with self.subTest(step=sid):
+                result = run.run_engine(fail={sid: 3})
+                self.assertEqual("fail", result.phase_results()[phase])
+                self.assertIn(f"{sid}: exit 3", json.dumps(result.report))
+
+    def test_the_override_entry_is_a_toml_string_whatever_the_scenario_holds(self):
+        tricky = 'It has "quotes", a \\ backslash, and a\nnewline.'
+        result = run.run_engine(scenario_edit=lambda sc: sc["violation"].update(override_reason=tricky))
+        entry = tomllib.loads(result.executors.written[".template/overrides.toml"])["override"][0]
+        self.assertEqual(tricky, entry["reason"])
+        self.assertEqual(result.engine.scenario["violation"]["path"], entry["path"])
+
+    def test_the_invitation_polls_are_the_real_counts(self):
+        result = run.run_engine()
+        facts = next(a for p in result.report["phases"] for a in p["assertions"] if a["id"] == "S4.1")["facts"]
+        self.assertEqual({"machine", "approver"}, set(facts["polls"]))
+        self.assertTrue(all(isinstance(n, int) and n >= 1 for n in facts["polls"].values()))
 
 
 class Interrupt(unittest.TestCase):

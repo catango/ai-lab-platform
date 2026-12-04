@@ -1,6 +1,7 @@
 import unittest
 
 import e2e_helpers as h
+from operator_lib import e2e_graphql as graphql
 from operator_lib import e2e_policy as pol
 from pr_contract.errors import ApiError
 
@@ -92,13 +93,67 @@ class NoRequestIsBuilt(unittest.TestCase):
     def test_g9_an_authenticated_role_cannot_look_up_users(self):
         self.refused("G-7", "owner", "GET", "/users/anyone")
 
-    def test_g5_a_graphql_query_names_only_this_runs_repository(self):
+    def graphql(self, w, body):
+        return w.client().request("machine", "POST", "/graphql", body)
+
+    def refused_graphql(self, guard, body):
         with h.World() as w:
-            client = w.client()
-            for variables in ({"owner": "someoneelse", "name": h.RUN_ID}, {"owner": h.OWNER, "name": "other"}, {"owner": h.OWNER}):
-                with self.assertRaises(pol.PolicyViolation):
-                    client.request("machine", "POST", "/graphql", {"query": "query { x }", "variables": variables})
-            self.assertEqual(w.fake.requests, 0)
+            with self.assertRaises(pol.PolicyViolation) as caught:
+                self.graphql(w, body)
+            self.assertEqual(guard, caught.exception.guard)
+            self.assertEqual(0, w.fake.requests)
+
+    def test_g5_a_graphql_document_that_reads_a_repository_names_only_this_runs_repository(self):
+        base = {"owner": h.OWNER, "name": h.RUN_ID, "number": 3}
+        for variables in ({**base, "owner": "someoneelse"}, {**base, "name": "other"}, {**base, "name": h.RUN_ID + "-tpl"}):
+            with self.subTest(variables=variables):
+                self.refused_graphql("G-5", {"query": graphql.THREADS, "variables": variables})
+
+    def test_g5_variables_that_are_missing_extra_or_of_the_wrong_shape_are_refused(self):
+        base = {"owner": h.OWNER, "name": h.RUN_ID, "number": 3}
+        bad = [None, {}, {"owner": h.OWNER}, {"name": h.RUN_ID, "number": 3}, {**base, "extra": 1}, {**base, "number": "3"}, {**base, "number": 0},
+               {**base, "number": True}, {k: v for k, v in base.items() if k != "number"}]
+        for variables in bad:
+            with self.subTest(variables=variables):
+                self.refused_graphql("G-5", {"query": graphql.THREADS, "variables": variables})
+        self.refused_graphql("G-5", {"query": graphql.TEMPLATE_THREADS, "variables": {**base, "after": "bad cursor!"}})
+
+    def test_g7_a_document_outside_the_fixed_set_is_refused(self):
+        own = f'query {{ repository(owner: "{h.OWNER}", name: "{h.RUN_ID}") {{ id }} }}'
+        other = 'query { repository(owner: "someoneelse", name: "x") { id } }'
+        for text in (own, other, "query { x }", graphql.THREADS + " ", graphql.TEMPLATE_READY.replace("markPullRequestReadyForReview", "closePullRequest"),
+                     "mutation($id: ID!) { deleteRepository(input: {repositoryId: $id}) { clientMutationId } }"):
+            with self.subTest(text=text[:40]):
+                self.refused_graphql("G-7", {"query": text, "variables": {"id": "PR_x"}})
+
+    def test_g7_a_body_without_a_query_string_or_with_other_keys_is_refused(self):
+        for body in (None, [], "query", {}, {"variables": {}}, {"query": 5}, {"query": None, "variables": {}},
+                     {"query": graphql.TEMPLATE_READY, "variables": {"id": "PR_x"}, "operationName": "x"}):
+            with self.subTest(body=body):
+                self.refused_graphql("G-7", body)
+
+    def test_g5_a_node_id_document_takes_exactly_its_variables_in_the_shape_of_ids(self):
+        ready = graphql.TEMPLATE_READY
+        for variables in (None, {}, {"id": 5}, {"id": "PR x"}, {"id": "PR_x", "owner": h.OWNER}, {"id": "PR_x" * 40}):
+            with self.subTest(variables=variables):
+                self.refused_graphql("G-5", {"query": ready, "variables": variables})
+        self.refused_graphql("G-5", {"query": graphql.TEMPLATE_REPLY, "variables": {"thread": "PRRT_x"}})
+
+    def test_the_documents_of_the_engine_and_the_template_scripts_are_accepted(self):
+        base = {"owner": h.OWNER, "name": h.RUN_ID, "number": 3}
+        sent = [(graphql.THREADS, base), (graphql.TEMPLATE_THREADS, {**base, "after": None}), (graphql.TEMPLATE_REVIEWS, base),
+                (graphql.TEMPLATE_NODE, {"id": "PRRT_x"}), (graphql.TEMPLATE_READY, {"id": "PR_x"}),
+                (graphql.TEMPLATE_REPLY, {"thread": "PRRT_x", "body": "A reply, with any text: \"quoted\"."})]
+        with h.World() as w:
+            for text, variables in sent:
+                with self.subTest(text=text[:40]):
+                    self.assertEqual(200, self.graphql(w, {"query": text, "variables": variables}).status)
+
+    def test_the_janitor_sends_no_graphql(self):
+        with h.World() as w:
+            client = w.client(scope=pol.JanitorScope(h.OWNER))
+            with self.assertRaises(pol.PolicyViolation):
+                client.request("machine", "POST", "/graphql", {"query": graphql.THREADS, "variables": {"owner": h.OWNER, "name": "x", "number": 1}})
 
     def test_the_base_is_the_github_api_over_https(self):
         for base in ("https://redirect.invalid", "http://api.github.com", "https://github.com", "https://api.github.com:8443"):
