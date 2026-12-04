@@ -186,6 +186,23 @@ class Endpoints(unittest.TestCase):
                 self.assertEqual(self.found(self.LOCAL_CODE, path=path), [])
                 self.assertEqual(self.found("from socket import AF_UNIX, SOCK_STREAM, socket\ns = socket(AF_UNIX, SOCK_STREAM)\ns.connect('/run/x.sock')\n", path=path), [])
 
+    def test_provably_local_sockets_may_take_a_name_as_the_address(self):
+        """The shapes of the broker and of the stand-in: a with-target, an accepted connection, an attribute, an alias, a literal-path sendto."""
+        sources = (
+            "import socket\ndef ask(path):\n    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:\n        conn.connect(path)\n",
+            "import socket\nclass B:\n    def start(self):\n        server = socket.socket(socket.AF_UNIX)\n        server.bind(self.path)\n        self._server = server\n"
+            "    def run(self):\n        conn, _ = self._server.accept()\n        conn.connect(self.path)\n",
+            "import socket as k\ns = k.socket(k.AF_UNIX)\ns.connect(address)\n",
+            "from socket import socket as S, AF_UNIX as U\n",
+            "import socket\ns = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\ns.sendto(b'x', '/run/x.sock')\nok = hasattr(socket, 'SO_PEERCRED')\n",
+            "import socket\ns = socket.socket(socket.AF_UNIX)\nt = s\nt.bind(where)\n",
+        )
+        for source in sources[:3] + sources[4:]:
+            for path in sorted(check.LOCAL_SOCKET_ALLOWED):
+                with self.subTest(source=source, path=path):
+                    self.assertEqual(self.found(source, path=path), [])
+        self.assertEqual(self.found(sources[3], path=self.LOCAL), [])
+
     def test_the_same_code_in_any_other_module_is_refused(self):
         for path in (PY, "scripts/operator/e2e", "scripts/operator/lib/operator_lib/e2e_exec.py", "scripts/operator/lib/operator_lib/e2e_broker2.py",
                      "scripts/operator/lib/operator_lib/sub/e2e_broker.py", "scripts/operator/lib/operator_lib/httpclient_x.py"):
@@ -214,6 +231,29 @@ class Endpoints(unittest.TestCase):
             "a star import": "from socket import *\n",
             "a bare family name": "from socket import socket\ns = socket(AF_INET)\n",
             "the class with no family": "from socket import socket\ns = socket()\n",
+            "an as alias of the class": "from socket import socket as S\ns = S()\ns.connect(addr)\n",
+            "an as alias of the class with an inet family": "from socket import socket as S, AF_INET as A\ns = S(A)\n",
+            "an as alias of the class, a variable family": "from socket import socket as S\ns = S(family)\n",
+            "an as alias of the module": "import socket as k\ns = k.socket()\n",
+            "an as alias of the module with an inet family": "import socket as k\ns = k.socket(k.AF_INET)\n",
+            "the class assigned to a name": "import socket\nmake = socket.socket\ns = make()\n",
+            "the class imported and assigned": "from socket import socket\nmake = socket\n",
+            "the module assigned to a name": "import socket\nk = socket\ns = k.socket()\n",
+            "the module given to getattr": "import socket\nfamily = getattr(socket, 'AF_INET')\n",
+            "the module given to a function": "import socket\nuse(socket)\n",
+            "a non-literal address on an argument": "def f(s, addr):\n    s.connect(addr)\n",
+            "a non-literal bind on an argument": "def f(s, addr):\n    s.bind(addr)\n",
+            "a non-literal address on a socket of unknown family": "import socket\ndef f(addr):\n    s = other()\n    s.connect(addr)\n",
+            "a connect with no address": "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect()\n",
+            "sendto with a literal tuple as the address": "import socket\ns = socket.socket(socket.AF_UNIX)\ns.sendto(b'x', ('localhost', 9))\n",
+            "sendto with a non-literal address on an argument": "def f(s, a):\n    s.sendto(b'x', a)\n",
+            "socketserver": "import socketserver\nsocketserver.TCPServer(('', 80), H)\n",
+            "socketserver imported by name": "from socketserver import TCPServer\n",
+            "asyncio open_connection": "import asyncio\nasyncio.open_connection('h', 80)\n",
+            "asyncio start_server": "from asyncio import start_server\n",
+            "an http server": "import http.server\n",
+            "wsgiref": "import wsgiref.simple_server\n",
+            "xmlrpc": "import xmlrpc.server\n",
         }
         for label, source in cases.items():
             for path in sorted(check.LOCAL_SOCKET_ALLOWED):

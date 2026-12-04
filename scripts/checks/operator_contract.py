@@ -11,7 +11,9 @@ passes it as --config FILE. The rules: a URL literal whose host is not listed fa
 `+`, `%`, or `.format` after a scheme) fails; `HttpClient(...)` takes a literal or a module constant that is a literal; and the network
 modules (urllib.request, http.client, socket, and the like) are imported only in operator_lib/httpclient.py, so one client is the one
 place an endpoint is used. The one exception is a named local-socket module (LOCAL_SOCKET_ALLOWED: the broker of the end-to-end run and
-its stand-in): it may import `socket` to open AF_UNIX sockets, a path on this machine and no endpoint, and must open no network address.
+its stand-in): it may import `socket` to open AF_UNIX sockets, a path on this machine and no endpoint. What the check polices there is listed in
+`local_socket_findings` (literal AF_UNIX in every constructor call, no host-and-port address, no name lookup, no server module); it does not see
+a socket that is obtained some other way, and `socketserver`, `asyncio`, and similar modules are not refused in any other file (older gap).
 The policy is enforced when `operator_paths` is not empty, and then a missing `operator_endpoints` fails
 closed (a missing or empty `operator_paths` enforces nothing here; PC-8 judges that key). Without a configuration file nothing is enforced (a repository without operator paths: the generic default). The hosts that
 fail are never printed.
@@ -36,6 +38,9 @@ LOCAL_SOCKET_ALLOWED = frozenset({"scripts/operator/lib/operator_lib/e2e_broker.
 _SOCKET_NETWORK_NAMES = frozenset({"AF_INET", "AF_INET6", "AF_PACKET", "AF_NETLINK", "AF_VSOCK", "AF_BLUETOOTH", "AF_CAN", "AF_TIPC", "AF_ALG", "AF_RDS",
                                    "SOCK_RAW", "create_connection", "create_server", "getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr",
                                    "getfqdn", "getnameinfo", "fromshare", "fromfd"})
+# Modules that open listeners or connections of their own, refused in the two files above (they are not in NETWORK_MODULES, so this check has
+# never refused them anywhere else either; that gap is older than this exception and is not closed here).
+_LOCAL_REFUSED_ROOTS = frozenset({"socketserver", "asyncio", "http", "wsgiref", "xmlrpc"})
 SUBPROCESS_ALLOWED = frozenset({"scripts/operator/lib/operator_lib/process.py"})
 READ_VERBS = frozenset({"list", "get", "inspect"})
 _OS_BANNED = frozenset({"system", "popen", "posix_spawn", "posix_spawnp"})
@@ -134,29 +139,104 @@ def _is_af_unix(node):
     return (isinstance(node, ast.Name) and node.id == "AF_UNIX") or (isinstance(node, ast.Attribute) and node.attr == "AF_UNIX")
 
 
+def _key(node):
+    """A name that a socket can be bound to: `x` or `self.x`."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return f"{node.value.id}.{node.attr}"
+    return None
+
+
+def _socket_aliases(tree):
+    """(module names, class names) that `socket` is bound to: `import socket [as x]`, `from socket import socket [as y]`."""
+    modules, classes = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname or a.name for a in node.names if a.name == "socket"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "socket":
+            classes |= {a.asname or a.name for a in node.names if a.name == "socket"}
+    return modules, classes
+
+
+def _targets(node):
+    targets = node.targets if isinstance(node, ast.Assign) else [node.optional_vars] if isinstance(node, ast.withitem) else []
+    for target in targets:
+        yield from (target.elts[:1] if isinstance(target, ast.Tuple) else [target])
+
+
+def _unix_keys(tree, is_ctor, creates_unix):
+    """Names that are provably AF_UNIX sockets: bound to a verified AF_UNIX constructor call, to `.accept()` of such a name, or to such a name."""
+    keys, changed = set(), True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            value = node.value if isinstance(node, ast.Assign) else node.context_expr if isinstance(node, ast.withitem) else None
+            if value is None:
+                continue
+            proven = (isinstance(value, ast.Call) and creates_unix(value)) or _key(value) in keys \
+                or (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "accept" and _key(value.func.value) in keys)
+            for target in _targets(node):
+                if proven and _key(target) and _key(target) not in keys:
+                    keys.add(_key(target))
+                    changed = True
+    return keys
+
+
 def local_socket_findings(tree):
-    """Findings (line, message) in a file that may use a local socket: any use that could reach a network address. The check is static, so a
-    dynamic value (`getattr`) is not seen; the end-to-end tests also run with a guard that refuses any connect but loopback and Unix paths."""
-    message = "a module with the local socket exception opens AF_UNIX sockets only: no inet family, address, or name lookup (PA-22)"
+    """Findings (line, message) in a file that may use a local socket. What is policed, exactly: `socket` is bound only to open AF_UNIX sockets (the
+    family is a literal AF_UNIX in every constructor call, also through `import socket as x` and `from socket import socket as y`; the constructor and
+    the module are not passed around); no inet or other non-local family, name lookup, or connection helper of `socket`; `connect`, `bind`, `connect_ex`,
+    and `sendto` take a string or bytes literal, or a name that is provably such a socket, never a host and port; and `socketserver`, `asyncio`, `http`,
+    `wsgiref`, and `xmlrpc` are not imported. Not policed: a socket obtained some other way (a file descriptor, an argument), `ctypes`, and a value
+    that only exists at run time. The end-to-end tests also run with a guard that refuses any connect but loopback and Unix paths."""
+    message = "a module with the local socket exception opens AF_UNIX sockets only: no inet family, address, name lookup, or server module (PA-22)"
     found = []
+    modules, classes = _socket_aliases(tree)
+
+    def is_ctor(node):
+        return (isinstance(node, ast.Name) and node.id in classes) or (isinstance(node, ast.Attribute) and node.attr == "socket")
+
+    def creates_unix(call):
+        if not is_ctor(call.func):
+            return False
+        family = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "family"), None)
+        return family is not None and _is_af_unix(family)
+    unix = _unix_keys(tree, is_ctor, creates_unix)
+    call_funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    module_uses = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    # `hasattr(socket, "SO_PEERCRED")` with a literal name that is not a network name only asks whether the platform has a constant
+    module_uses |= {id(n.args[0]) for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "hasattr"
+                    and len(n.args) == 2 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str)
+                    and n.args[1].value not in _SOCKET_NETWORK_NAMES}
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 1)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            if any(n.split(".")[0] in _LOCAL_REFUSED_ROOTS for n in names):
+                found.append((line, message))
         if isinstance(node, ast.ImportFrom) and node.module == "socket" and any(a.name == "*" or a.name in _SOCKET_NETWORK_NAMES for a in node.names):
             found.append((line, message))
         elif isinstance(node, ast.Attribute) and node.attr in _SOCKET_NETWORK_NAMES:
             found.append((line, message))
         elif isinstance(node, ast.Name) and node.id in _SOCKET_NETWORK_NAMES:
             found.append((line, message))
+        elif isinstance(node, ast.Name) and node.id in modules and isinstance(node.ctx, ast.Load) and id(node) not in module_uses:
+            found.append((line, message))    # the module itself is passed around, assigned, or given to getattr
+        elif isinstance(node, (ast.Name, ast.Attribute)) and is_ctor(node) and id(node) not in call_funcs:
+            found.append((line, message))    # the class is aliased or passed around instead of being called
         elif isinstance(node, ast.Call):
             func = node.func
-            if (isinstance(func, ast.Name) and func.id == "socket") or (isinstance(func, ast.Attribute) and func.attr == "socket"):
-                family = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "family"), None)
-                if family is None or not _is_af_unix(family):
+            if is_ctor(func):
+                if not creates_unix(node):
                     found.append((line, message))
-            elif isinstance(func, ast.Attribute) and func.attr in ("connect", "connect_ex", "bind", "sendto") and node.args \
-                    and isinstance(node.args[0], (ast.Tuple, ast.List)):
-                found.append((line, message))
-    return found
+            elif isinstance(func, ast.Attribute) and func.attr in ("connect", "connect_ex", "bind", "sendto"):
+                address = node.args[-1] if func.attr == "sendto" and len(node.args) >= 2 else node.args[0] if func.attr != "sendto" and node.args else None
+                address = address if address is not None else next((k.value for k in node.keywords if k.arg == "address"), None)
+                literal = isinstance(address, ast.Constant) and isinstance(address.value, (str, bytes))
+                if address is None or isinstance(address, (ast.Tuple, ast.List)) or not (literal or _key(func.value) in unix):
+                    found.append((line, message))
+    return sorted(set(found))
 
 
 def scan_python_endpoints(path, tree, docs, allowed):
