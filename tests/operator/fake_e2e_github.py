@@ -192,7 +192,9 @@ class Fake(GitRoutes, PullRoutes):
                 "owner": {"login": repo["owner"]}}
 
     def repo(self, g):
-        return self.repos.get(f"{g['owner']}/{g.get('repo') or g.get('run') or g.get('tpl')}")
+        key = f"{g['owner']}/{g.get('repo') or g.get('run') or g.get('tpl')}"
+        # GitHub treats the owner and the repository name case-insensitively in a path; the fake does too (the keys keep the stored case)
+        return self.repos.get(key) or next((r for k, r in self.repos.items() if k.lower() == key.lower()), None)
 
     def r_create_repo(self, login, g, body, q):
         if f"{login}/{body['name']}" in self.repos:

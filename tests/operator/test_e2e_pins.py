@@ -34,6 +34,14 @@ class ThePinFile(unittest.TestCase):
         pins = e2e_pins.parse(text(gate_arches="[]"))
         self.assertIn("gate_arches", pins.refusal())
 
+    def test_an_architecture_without_a_runner_label_refuses_apply(self):
+        """`gate_arches` are written into the generated project's configuration, one leg each; this release knows the runner of amd64 only (design 15.1)."""
+        self.assertEqual({"amd64": "ubuntu-24.04"}, e2e_pins.RUNNERS)
+        self.assertIsNone(e2e_pins.parse(text(gate_arches='["amd64"]')).refusal())
+        for arches in ('["arm64"]', '["amd64", "arm64"]', '["riscv64"]'):
+            with self.subTest(arches=arches):
+                self.assertIn("runner label", e2e_pins.parse(text(gate_arches=arches)).refusal())
+
     def test_the_schema_is_closed(self):
         e2e_pins.parse(text())
         for label, data in (("an unknown key", text() + b"\nextra = 1"), ("a missing key", text(gate_arches=None)), ("a wrong version", text(schema_version="2")),

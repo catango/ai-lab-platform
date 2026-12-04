@@ -158,6 +158,34 @@ class T24ConfirmationCode(Base):
         self.assertIn("unset", self.text())
         self.assertEqual(([], []), (answers.prompts, secrets.prompts))
 
+    def pins_file(self, arches):
+        path = pathlib.Path(self.tmp.name) / "pins.toml"
+        path.write_text(PINS_SET.read_text().replace('["amd64"]', arches))
+        self.assertIn(arches, path.read_text())
+        return path
+
+    def test_apply_with_an_architecture_that_has_no_runner_label_is_refused_before_any_prompt(self):
+        for arches in ('["arm64"]', '["amd64", "arm64"]'):
+            with self.subTest(arches=arches):
+                pins = self.pins_file(arches)
+                code, answers, secrets = self.call("--apply", pins=pins, inputs=[self.code(pins)], tokens=[TOKENS[r] for r in ROLES])
+                self.assertEqual(1, code)
+                self.assertIn("runner label", self.text())
+                self.assertEqual(([], []), (answers.prompts, secrets.prompts))
+                self.assertEqual(0, StubEngine.runs)
+
+    def test_the_architectures_of_the_pin_reach_the_engine_as_they_are(self):
+        seen = []
+
+        class Recording(StubEngine):
+            def __init__(self, config, client, recorder, identities):
+                seen.append(config.gate_arches)
+                super().__init__(config, client, recorder, identities)
+
+        code, _, _ = self.call("--apply", inputs=self.apply_inputs(), tokens=[TOKENS[r] for r in ROLES], engine_factory=Recording)
+        self.assertEqual(0, code)
+        self.assertEqual([tuple(e2e_pins.load(PINS_SET).gate_arches)], seen)
+
     def test_the_run_is_refused_unless_head_is_a_release_tag_in_origin_main(self):
         repo = pathlib.Path(self.tmp.name) / "repo"
         repo.mkdir()
@@ -379,6 +407,17 @@ class T33Janitor(Base):
             self.assertEqual(0, code, self.text())
             self.assertEqual([f"{h.OWNER}/{n}" for n in ("e2e-notamatch", "e2e-notopic1", "keepme")] + ["someoneelse/e2e-other123"], self.names(world))
             self.assertEqual(2, len([w for w in world.fake.writes() if w[1] == "DELETE"]))
+
+    def test_the_owner_is_compared_without_regard_to_case(self):
+        """GitHub treats logins case-insensitively; the owner typed as `Example-Owner` still finds the repositories listed under `example-owner`."""
+        typed = h.OWNER.swapcase()
+        self.assertNotEqual(typed, h.OWNER)
+        with self.world() as world:
+            code, _, _ = self.call("--cleanup", "e2e-", opener=world.fake.opener(), inputs=[typed], tokens=[TOKENS["owner"]])
+            self.assertEqual(0, code, self.text())
+        self.assertIn("would delete: e2e-abcd1234", self.text())
+        self.assertIn("would delete: e2e-abcd1234-tpl", self.text())
+        self.assertNotIn("someoneelse", self.text().replace("another owner", ""))
 
     def test_a_second_run_deletes_nothing(self):
         with self.world() as world:

@@ -3,18 +3,21 @@
 No network: the remotes are bare repositories in a temporary directory, the GitHub side is the fake on loopback behind a real broker and a real stand-in
 `gh` that a fixture script starts as a child process. The fixture scripts are not the template's: they only make the calls that the table lists, to show
 that the commands, the environment, the path, and the output of the real executors are what the design says. Tokens are invented."""
+import http.server
 import os
 import pathlib
 import shutil
 import stat
 import subprocess
 import tempfile
+import threading
+import tomllib
 import unittest
 from unittest import mock
 
 import e2e_helpers as h
 import helpers
-from operator_lib import e2e_broker, e2e_exec, e2e_phases, process
+from operator_lib import e2e_broker, e2e_exec, e2e_phases, e2e_pins, process
 from operator_lib import e2e_scenario as scenario_lib
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "e2e"
@@ -140,6 +143,45 @@ class TheGitSteps(RealGit):
         email = self.calls[-1][1]["extra_env"]["GIT_AUTHOR_EMAIL"]
         self.assertTrue(email.endswith(helpers.AT + "users.noreply.github.com"))
 
+    def git_prompts(self, config_path):
+        """The first credential prompt that git builds for a remote that asks for a login, with this global configuration (a local http server answers
+        401; the askpass script records the prompt). Returns the prompt text."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="x"')
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("localhost", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        record = self.base / f"prompts-{server.server_port}.txt"
+        script = self.base / f"record-askpass-{server.server_port}"
+        script.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> {record}\necho x\n")
+        script.chmod(0o700)
+        env = dict(self.ex.env(), GIT_CONFIG_GLOBAL=str(config_path), GIT_ASKPASS=str(script), PATH=os.defpath)
+        subprocess.run(["git", "ls-remote", f"http://localhost:{server.server_port}/{h.OWNER}/{h.RUN_ID}.git"], env=env, capture_output=True, timeout=60)
+        prompts = record.read_text().splitlines()
+        return prompts[0], server.server_port
+
+    def test_git_puts_the_repository_path_in_the_prompt_and_the_broker_answers_only_for_the_run(self):
+        """`credential.useHttpPath` is what lets the broker limit the token to the run's two repositories: check with git itself."""
+        prompt, port = self.git_prompts(self.ex.gitconfig)
+        self.assertEqual(f"Username for 'http://localhost:{port}/{h.OWNER}/{h.RUN_ID}.git': ", prompt)
+        plain = self.base / "plain-gitconfig"
+        plain.write_text(pathlib.Path(self.ex.gitconfig).read_text().replace("\tuseHttpPath = true\n", ""))
+        without, port2 = self.git_prompts(plain)
+        self.assertEqual(f"Username for 'http://localhost:{port2}': ", without)      # git sends no path unless told to
+        as_github = prompt.replace(f"http://localhost:{port}", "https://github.com")
+        self.assertEqual({"answer": "x-access-token"}, self.broker.handle({"op": "askpass", "prompt": as_github}))
+        self.assertIn("answer", self.broker.handle({"op": "askpass", "prompt": as_github.replace("Username", "Password")}))
+        other = as_github.replace(h.RUN_ID, "e2e-zzzzzzzz")
+        self.assertEqual(["refused"], list(self.broker.handle({"op": "askpass", "prompt": other})))
+        self.assertEqual(["refused"], list(self.broker.handle({"op": "askpass", "prompt": without.replace(f"http://localhost:{port2}", "https://github.com")})))
+
     def test_the_tag_read_is_anonymous_and_lists_the_tags(self):
         outcome = self.ex.git(self.step("S9.tag-read"), {"repo": TPL})
         self.assertEqual((0, ["v0.0.1", "v0.0.2"]), (outcome.exit_code, outcome.facts["tags"]))
@@ -159,6 +201,19 @@ class TheGitSteps(RealGit):
                 self.assertEqual(1, self.ex.git(self.step("S8.fix"), {"branch": "main", "path": path, "line": "x", "message": "m"}).exit_code)
         os.symlink("/etc", os.path.join(self.ex.repo, "link"))
         self.assertEqual(1, self.ex.git(self.step("S7.override"), {"branch": "main", "path": "link/x", "content": "x", "message": "m"}).exit_code)
+
+    def test_a_path_with_a_git_segment_is_refused_and_nothing_is_written_there(self):
+        self.clone()
+        for path in (".git/config", ".git/hooks/pre-commit", "a/.git/config", ".GIT/config", ".Git/hooks/x", "sub/.git"):
+            for sid, params in (("S7.override", {"content": "x"}), ("S8.fix", {"line": "x"}), ("S7.edit", {"line": "x"})):
+                with self.subTest(path=path, step=sid):
+                    outcome = self.ex.git(self.step(sid), {"branch": "main", "path": path, "message": "m", **params})
+                    self.assertEqual(1, outcome.exit_code)
+        self.assertFalse(os.path.exists(os.path.join(self.ex.repo, ".git", "hooks", "pre-commit")))
+        self.assertFalse(os.path.exists(os.path.join(self.ex.repo, "a")))
+        # names that merely start with .git are fine
+        self.assertEqual(0, self.ex.git(self.step("S7.override"), {"branch": "main", "path": ".github/x.toml", "content": "x = 1\n", "message": "m"}).exit_code)
+        self.assertEqual(0, self.ex.git(self.step("S7.override"), {"branch": "main", "path": ".gitignore", "content": "x\n", "message": "m"}).exit_code)
 
     def test_only_git_python3_and_bash_are_ever_started(self):
         self.clone()
@@ -235,6 +290,22 @@ class TheScripts(RealGit):
         elsewhere = os.path.join(self.tmp.name, "elsewhere.toml")
         self.assertEqual(1, self.run_script("S5.dry-run", ["--config", elsewhere, "--dry-run"]).exit_code)
         self.assertFalse(os.path.exists(elsewhere))
+
+    def test_the_configured_architectures_are_the_legs_and_only_a_known_runner_is_accepted(self):
+        """`gate_arches` are the architectures written into the generated project's configuration; its ci.yml plans one leg `quality-gate-<arch>` for each."""
+        config = os.path.join(self.broker.work, "run-config.toml")
+        self.assertEqual({"amd64": "ubuntu-24.04"}, e2e_pins.RUNNERS)
+        self.assertEqual(0, self.run_script("S5.dry-run", ["--config", config, "--dry-run"]).exit_code)
+        parsed = tomllib.loads(pathlib.Path(config).read_text())
+        self.assertEqual([{"name": "amd64", "runner": "ubuntu-24.04", "runner_private": "ubuntu-24.04"}], parsed["architectures"])
+        for arches in (("amd64", "arm64"), ("arm64",), (), ("amd64", "amd64x")):
+            with self.subTest(arches=arches):
+                self.ex.gate_arches = arches
+                if os.path.exists(config):
+                    os.unlink(config)
+                outcome = self.run_script("S5.dry-run", ["--config", config, "--dry-run"])     # a StepError, not a KeyError, and nothing is written
+                self.assertEqual((1, "an architecture that the run has no runner label for"), (outcome.exit_code, outcome.text))
+                self.assertFalse(os.path.exists(config))
 
 
 if __name__ == "__main__":

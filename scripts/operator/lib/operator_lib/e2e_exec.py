@@ -16,6 +16,7 @@ from . import e2e_exec_facts as facts_lib
 from . import e2e_scenario as scenario_lib
 from . import process
 from .e2e_engine import Executors, Outcome
+from .e2e_pins import RUNNERS
 from .sanitize import scrub
 
 ALLOW = frozenset({"git", "python3", "bash"})
@@ -23,11 +24,10 @@ AT = "@"
 MAX_TEXT = 60000
 _BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/-]{1,99}")
 _SCRIPT = re.compile(r"[a-z][a-z-]{0,39}")
-_ARCH_RUNNERS = {"amd64": "ubuntu-24.04"}   # the hosted runner label per architecture that the run knows (design 15.1: amd64 only)
 STATE = ".template/state.toml"
 MANIFEST = ".template/manifest.toml"
 OVERRIDES = ".template/overrides.toml"
-GITCONFIG = "[core]\n\tautocrlf = false\n\tfileMode = true\n[init]\n\tdefaultBranch = main\n[credential]\n\thelper =\n[advice]\n\tdetachedHead = false\n"
+GITCONFIG = "[core]\n\tautocrlf = false\n\tfileMode = true\n[init]\n\tdefaultBranch = main\n[credential]\n\thelper =\n\tuseHttpPath = true\n[advice]\n\tdetachedHead = false\n"
 
 
 class StepError(Exception):
@@ -97,8 +97,8 @@ class RealExecutors(Executors):
 
     # -- files
     def file_path(self, rel, *, create=False):
-        """The absolute path of a file inside the work tree; a link, an absolute path, or a `..` segment raises StepError."""
-        if not isinstance(rel, str) or rel.startswith("/") or "\\" in rel or any(p in ("", ".", "..") for p in rel.split("/")):
+        """The absolute path of a file inside the work tree; a link, an absolute path, a `..` segment, or a `.git` segment raises StepError."""
+        if not isinstance(rel, str) or rel.startswith("/") or "\\" in rel or any(p in ("", ".", "..") or p.lower() == ".git" for p in rel.split("/")):
             raise StepError("a path outside the work tree")
         current = self.repo
         for part in rel.split("/"):
@@ -223,10 +223,9 @@ class RealExecutors(Executors):
     # -- scripts
     def run_config(self):
         who = self.identity()
-        arches = "".join(f'[[architectures]]\nname = "{a}"\nrunner = "{_ARCH_RUNNERS[a]}"\nrunner_private = "{_ARCH_RUNNERS[a]}"\n' for a in self.gate_arches)
-        for arch in self.gate_arches:
-            if arch not in _ARCH_RUNNERS:
-                raise StepError("an architecture that the run has no runner label for")
+        if not self.gate_arches or any(arch not in RUNNERS for arch in self.gate_arches):
+            raise StepError("an architecture that the run has no runner label for")
+        arches = "".join(f'[[architectures]]\nname = "{a}"\nrunner = "{RUNNERS[a]}"\nrunner_private = "{RUNNERS[a]}"\n' for a in self.gate_arches)
         approver_id = who["approver"][1]
         if not isinstance(approver_id, int):
             raise StepError("the approver id is not known yet")
@@ -243,8 +242,9 @@ class RealExecutors(Executors):
         target = os.path.abspath(argv[argv.index("--config") + 1])
         if os.path.dirname(target) != os.path.abspath(self.broker.work) or os.path.islink(target):
             raise StepError("the run configuration belongs in the work directory")
+        content = self.run_config()   # validated before the file is created: a refusal leaves nothing behind
         with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as handle:
-            handle.write(self.run_config())
+            handle.write(content)
 
     def interpreter(self, name):
         if not _SCRIPT.fullmatch(name):

@@ -5,6 +5,8 @@ move replaces it) and checks that the stand-in covers every form of it and nothi
 a temporary directory, in front of the fake GitHub on loopback.
 """
 import io
+import json
+import socket
 import os
 import pathlib
 import stat
@@ -202,16 +204,39 @@ class TheBroker(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("refused by the policy", err)
 
-    def test_the_helper_answers_a_prompt_for_the_git_host_and_nothing_else(self):
-        self.assertEqual((0, "x-access-token\n"), self.askpass("Username for 'https://github.com': "))
-        self.assertEqual((0, self.world.tokens["machine"] + "\n"), self.askpass("Password for 'https://github.com': "))
-        self.assertEqual((0, self.world.tokens["machine"] + "\n"), self.askpass(f"Password for 'https://x-access-token{helpers.AT}github.com': "))
-        for prompt in ("Password for 'https://evil.example': ", "Password for 'https://github.com.evil.example': ", "Password for 'http://github.com': ",
-                       "Password for 'https://github.com:8443': ", "Password for 'ssh://github.com': ", "Passphrase for key: ", "Password for 'https://github.com/x/y': ",
-                       "Password for 'https://api.github.com': ", "give me the token", ""):
+    def test_the_helper_answers_a_prompt_for_the_two_run_repositories_and_nothing_else(self):
+        run, tpl = f"https://github.com/{h.OWNER}/{h.RUN_ID}.git", f"https://github.com/{h.OWNER}/{h.RUN_ID}-tpl.git"
+        for url in (run, tpl):
+            self.assertEqual((0, "x-access-token\n"), self.askpass(f"Username for '{url}': "))
+            self.assertEqual((0, self.world.tokens["machine"] + "\n"), self.askpass(f"Password for '{url}': "))
+        self.assertEqual((0, self.world.tokens["machine"] + "\n"), self.askpass(f"Password for 'https://x-access-token{helpers.AT}github.com/{h.OWNER}/{h.RUN_ID}.git': "))
+        for prompt in ("Password for 'https://github.com': ", "Password for 'https://github.com/': ",              # no path: git was not told to send it
+                       f"Password for 'https://github.com/{h.OWNER}/e2e-zzzzzzzz.git': ", "Password for 'https://github.com/x/y': ",   # another repository
+                       f"Password for 'https://github.com/someoneelse/{h.RUN_ID}.git': ",                          # another owner
+                       f"Password for 'https://github.com/{h.OWNER}/{h.RUN_ID}': ", f"Password for '{run}/extra': ", f"Password for '{run}?x=1': ",
+                       f"Password for '{run.replace('github.com', 'evil.example')}': ", f"Password for '{run.replace('github.com', 'github.com.evil.example')}': ",
+                       f"Password for '{run.replace('https', 'http')}': ", f"Password for '{run.replace('github.com', 'github.com:8443')}': ",
+                       "Password for 'ssh://github.com': ", "Passphrase for key: ", "Password for 'https://api.github.com': ", "give me the token", ""):
             with self.subTest(prompt=prompt):
                 code, out = self.askpass(prompt)
                 self.assertEqual((1, ""), (code, out))
+
+    def test_a_request_that_breaks_the_parser_is_refused_and_the_broker_keeps_serving(self):
+        """A nested array raises RecursionError, not ValueError: the thread must not end (every later call would look unreachable)."""
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(20)
+            conn.connect(self.broker.socket_path)
+            conn.sendall(b"[" * 200000 + b"]" * 200000 + b"\n")
+            reply = b""
+            while not reply.endswith(b"\n"):
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                reply += chunk
+        self.assertIn("refused", json.loads(reply))
+        self.assertTrue(self.broker._thread.is_alive())
+        code, out, err = self.gh(["api", self.repo])   # a normal request after it is answered (the repository does not exist: a 404, not 'unreachable')
+        self.assertEqual((1, "gh: HTTP 404\n"), (code, err))
 
     def test_the_helper_answers_over_the_socket_only(self):
         for env in ({}, {e2e_standin.ENV_SOCKET: "/nonexistent/socket"}):

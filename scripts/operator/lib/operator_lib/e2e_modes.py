@@ -152,7 +152,7 @@ def _candidates(client, owner, prefix):
             continue
         if not pol.RUN_NAME.fullmatch(name):
             skipped["unrelated name"] += 1
-        elif (repo.get("owner") or {}).get("login") != owner:
+        elif str((repo.get("owner") or {}).get("login", "")).lower() != owner.lower():   # logins are case-insensitive (G-3 compares the same way)
             skipped["another owner"] += 1
         else:
             topics = client.request("owner", "GET", f"/repos/{owner}/{name}/topics")

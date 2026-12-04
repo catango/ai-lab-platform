@@ -1,7 +1,8 @@
 """The pin file of the end-to-end run (CR-39 design 15.2, plan row 12): `scripts/operator/e2e-pins.toml`, a closed schema.
 
-The file names the public template repository, one commit of it, and the architectures of the template's CI matrix (decision A of plan row 12:
-read here, not parsed from the template's `ci.yml` at run time). `template_commit = ""` means unset: the dry run still works, `--apply` is refused.
+The file names the public template repository, one commit of it, and the architectures that the run configures in the generated project, one gate leg
+`quality-gate-<arch>` each (decision A of plan row 12: read here, not parsed from the template's `ci.yml` at run time; design 15.1: amd64 only, so
+`RUNNERS` has one entry). `template_commit = ""` means unset: the dry run still works, `--apply` is refused.
 The digest of the file bytes is part of the confirmation code (T-24). Standard library only; nothing here reads the network.
 """
 import hashlib
@@ -15,6 +16,8 @@ _REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/(?!\.{1,2}$)[A-Za-z0-9._-
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ARCH = re.compile(r"[a-z0-9][a-z0-9_-]{0,19}")
 MAX_BYTES = 8192
+# The hosted runner label of each architecture that the run supports (design 15.1: the generated project is amd64 only).
+RUNNERS = {"amd64": "ubuntu-24.04"}
 
 
 class PinError(ValueError):
@@ -38,6 +41,8 @@ class Pins:
             return "the pin of scripts/operator/e2e-pins.toml is unset (template_commit is empty); plan row 14 sets it"
         if not self.gate_arches:
             return "gate_arches of scripts/operator/e2e-pins.toml is empty; S7.2 reads the annotations of the leg quality-gate-<arch>"
+        if any(arch not in RUNNERS for arch in self.gate_arches):
+            return "gate_arches of scripts/operator/e2e-pins.toml names an architecture that this release has no runner label for (amd64 only, design 15.1)"
         return None
 
 

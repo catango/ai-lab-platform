@@ -5,7 +5,8 @@ the `gh` stand-in and the `GIT_ASKPASS` helper (`e2e_standin`), which run in the
 
 - `gh` requests go through the policy client, as the machine role: the policy table and the GraphQL allow-list of row 11 judge each one, so a request
   that the table does not list comes back refused. The token stays in the policy client.
-- A git credential prompt is answered only for the git host of the run (`github.com` over https), with a fixed user name and the machine token.
+- A git credential prompt is answered only for the two repositories of the run on the git host (`https://github.com/<owner>/<run>.git` and `-tpl.git`;
+  git puts the path in the prompt because the executors set `credential.useHttpPath`), with a fixed user name and the machine token.
 
 The directory also holds the launchers that the children find first on `PATH` (`gh`) and as `GIT_ASKPASS`. `stop` closes the socket and removes the
 whole directory. Standard library only (a local socket is no network endpoint).
@@ -113,6 +114,11 @@ class Broker:
                     conn.sendall((json.dumps(reply, separators=(",", ":")) + "\n").encode("utf-8"))
                 except (OSError, ValueError):
                     continue
+                except Exception:   # noqa: BLE001 - a request that breaks the parser (RecursionError) or a bug must not end the thread: later calls would look unreachable
+                    try:
+                        conn.sendall(b'{"refused":"the request could not be processed"}\n')
+                    except OSError:
+                        pass
 
     @staticmethod
     def _peer_ok(conn):
@@ -167,8 +173,15 @@ class Broker:
             port = url.port
         except ValueError:
             port = -1
-        if url.scheme != "https" or url.hostname != pol.GIT_HOST or port is not None or url.path not in ("", "/"):
-            return {"refused": "the helper answers only for the git host of the run"}
+        try:
+            allowed = {self.client.git_remote(name) for name in (self.client.scope.run, self.client.scope.tpl)}
+        except (AttributeError, pol.PolicyViolation):
+            allowed = set()
+        # `credential.useHttpPath=true` (GITCONFIG of the executors) makes git put the path of the remote in the prompt, so the answer can be limited to
+        # the run's two repositories: /<owner>/<run>.git and /<owner>/<run>-tpl.git
+        if url.scheme != "https" or url.hostname != pol.GIT_HOST or port is not None or url.path not in allowed \
+                or url.query or url.fragment or "?" in found.group(2) or "#" in found.group(2):
+            return {"refused": "the helper answers only for the repositories of the run on the git host"}
         if found.group(1) == "Username":
             return {"answer": USERNAME}
         secret = self.client.git_credential(self.role)

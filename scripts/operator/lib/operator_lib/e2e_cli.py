@@ -312,7 +312,7 @@ def apply_mode(run):
                                    template_files=run.read_tree, template_commit=run.pins.template_commit, executors=env.executors_factory(ctx),
                                    config_path=os.path.join(broker.work, "run-config.toml"), desired_state_path=env.desired_path, sleep=env.sleep,
                                    polls=env.polls, interval=env.interval, tool=tool_facts(run.check, run.pins),
-                                   gate_arches=tuple(run.pins.gate_arches) or ("amd64",))
+                                   gate_arches=tuple(run.pins.gate_arches))
         report = env.engine_factory(config, client, recorder, ids).run()
     run.guard.ignore()   # a signal after the engine has finished must not lose the report
     return finish(run, report, ids)

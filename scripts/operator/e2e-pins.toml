@@ -7,8 +7,13 @@
 #   template_commit one 40-character commit of that repository: the content of the throwaway template copy and the source of the scenario.
 #                   It must contain the template change "the gate writes one error annotation per finding" (template PR 23, commit 058eb8e),
 #                   so the template tag v0.1.0 is not a valid pin (S7.2 reads the annotation of the leg quality-gate-<arch>).
-#   gate_arches     the architectures of the template's ci.yml matrix, which is the legs `quality-gate-<arch>` that S7.2 reads. Moving the pin is
-#                   the moment the matrix may change; the pin PR compares it (plan row 14).
+#   gate_arches     the architectures that the run writes into the configuration of the GENERATED project (`architectures` of its config/project.yaml).
+#                   The generated project's ci.yml plans one leg `quality-gate-<arch>` per configured architecture (scripts/lib/ci_matrix.py of the
+#                   template), and S7.2 reads the annotations of those legs. It is not the template repository's own CI matrix (which runs both
+#                   architectures). Design 15.1: the generated project is amd64 only, so the only value that this release supports is ["amd64"]
+#                   (runner label ubuntu-24.04, `e2e_pins.RUNNERS`); any other name is refused before the run starts. Another architecture needs a
+#                   design change (its runner label for a public repository, and a run on that architecture), not only a pin. At a pin move the
+#                   pin PR checks that the template's CI manifest declares each listed architecture (plan row 14).
 #
 # Unset: `template_commit = ""`. The run refuses `--apply` while the pin is unset, and without gate_arches. Row 14 sets the values.
 schema_version = 1
