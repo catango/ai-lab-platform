@@ -6,7 +6,6 @@ carry no identity and are not verified against the real API. `behaviours` switch
 is logged with the role of its token, so a test can compare what a run did with the plan. `Fake.opener()` returns the opener that the policy
 client uses: it sends `https://api.github.com/...` to the loopback server and follows no redirect.
 """
-import hashlib
 import http.server
 import json
 import pathlib
@@ -18,17 +17,11 @@ import urllib.parse
 import urllib.request
 
 import helpers  # noqa: F401
+from fake_e2e_git import GIT_ROUTES, GitRoutes, blob_sha, fake_sha  # noqa: F401
+from fake_e2e_pulls import PULL_ROUTES, PullRoutes
 from pr_contract.api import _NoRedirect
 
 BEHAVIOURS = pathlib.Path(__file__).parent / "fixtures" / "e2e" / "fake-behaviours.toml"
-
-
-def blob_sha(data):
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (a git object name, not a security hash)
-
-
-def fake_sha(*parts):
-    return hashlib.sha1("\0".join(str(p) for p in parts).encode()).hexdigest()  # noqa: S324
 
 
 def load_behaviour(name):
@@ -36,7 +29,7 @@ def load_behaviour(name):
         return dict(tomllib.load(handle)[name])
 
 
-class Fake:
+class Fake(GitRoutes, PullRoutes):
     def __init__(self, behaviour="default"):
         self.b = load_behaviour(behaviour)
         self.lock = threading.RLock()
@@ -44,6 +37,7 @@ class Fake:
         self.repos = {}      # "owner/name" -> repo state
         self.invitations = []
         self.log = []        # (role, method, path)
+        self.pushes = []     # (repository, branch, commit) of the machine account's git pushes
         self.requests = 0
         self.next_id = 1000
         self.counter = {}
@@ -123,6 +117,9 @@ class Fake:
                 return 302, None, {"Location": "https://redirect.invalid/elsewhere"}
             if token and login is None:
                 return 401, {"message": "Bad credentials"}, {}
+            for failing, fragment, status in self.b.get("fail_requests", ()):
+                if failing == method and fragment in path:
+                    return status, {"message": "injected failure"}, {}
             for verb, regex, name in ROUTES:
                 found = verb == method and regex.fullmatch(path)
                 if found:
@@ -179,14 +176,16 @@ class Fake:
     # -- repositories
     def new_repo(self, owner, name, **extra):
         repo = {"owner": owner, "name": name, "private": False, "is_template": False, "topics": [], "default_branch": "main", "collaborators": set(),
-                "blobs": {}, "trees": {}, "commits": {}, "refs": {}, "actions_enabled": True, "ready_polls": 0}
+                "blobs": {}, "trees": {}, "commits": {}, "refs": {}, "ready_polls": 0, "settings": {}, "flags": {}, "actions": {},
+                "rulesets": [], "pulls": {}, "comments": {}, "checks": {}}
         repo.update(extra)
         self.repos[f"{owner}/{name}"] = repo
         return repo
 
     def repo_json(self, repo):
-        return {"name": repo["name"], "full_name": f"{repo['owner']}/{repo['name']}", "private": repo["private"], "is_template": repo["is_template"],
-                "topics": list(repo["topics"]), "default_branch": repo["default_branch"], "owner": {"login": repo["owner"]}}
+        return {**repo["settings"], "name": repo["name"], "full_name": f"{repo['owner']}/{repo['name']}", "private": repo["private"],
+                "is_template": repo["is_template"], "topics": list(repo["topics"]), "default_branch": repo["default_branch"],
+                "owner": {"login": repo["owner"]}}
 
     def repo(self, g):
         return self.repos.get(f"{g['owner']}/{g.get('repo') or g.get('run') or g.get('tpl')}")
@@ -196,7 +195,7 @@ class Fake:
             return 422, {"message": "name already exists on this account"}
         repo = self.new_repo(login, body["name"], private=bool(body.get("private", False)))
         if body.get("auto_init"):
-            self.commit(repo, {"README.md": b"# initial\n"}, "Initial commit")
+            self.push(repo, repo["default_branch"], {"README.md": b"# initial\n"}, "Initial commit", None, author="github")
         return 201, self.repo_json(repo)
 
     def r_get_repo(self, login, g, body, q):
@@ -224,18 +223,6 @@ class Fake:
         repo["topics"] = list(body["names"])
         return 200, {"names": repo["topics"]}
 
-    def commit(self, repo, files, message, parent=None):
-        """A synthetic commit (used by the fake's own control calls)."""
-        entries = {p: {"mode": "100644", "type": "blob", "sha": blob_sha(c)} for p, c in files.items()}
-        for p, c in files.items():
-            repo["blobs"][blob_sha(c)] = c
-        tree = fake_sha("tree", sorted((p, e["sha"]) for p, e in entries.items()))
-        repo["trees"][tree] = entries
-        sha = fake_sha("commit", tree, parent, message, len(repo["commits"]))
-        repo["commits"][sha] = {"tree": tree, "parents": [parent] if parent else [], "message": message}
-        repo["refs"][f"refs/heads/{repo['default_branch']}"] = sha
-        return sha
-
 
 ROUTES = []
 
@@ -256,6 +243,8 @@ route("GET", _R, "r_get_repo")
 route("DELETE", _R, "r_delete_repo")
 route("GET", _R + r"/topics", "r_get_topics")
 route("PUT", _R + r"/topics", "r_put_topics")
+for verb, pattern, name in (*GIT_ROUTES, *PULL_ROUTES):
+    route(verb, pattern, name)
 
 
 class LoopbackOpener:
