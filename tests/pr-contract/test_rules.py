@@ -454,7 +454,7 @@ class PC8FromConfig(unittest.TestCase):
         for entry in ("scripts/operator/", "ansible/operator.yml", "ansible/roles/operator_*/", "toolchain/python/operator.lock",
                       "ansible/lab.yml", "ansible/roles/ssh_hardening/"):
             self.assertIn(entry, paths)
-        self.assertEqual(config.operator_endpoints(REPO_CONFIG), ("api.github.com",))
+        self.assertEqual(config.operator_endpoints(REPO_CONFIG), ("api.github.com", "github.com"))
 
 
 USES_PATCH = ("@@ -10,7 +10,7 @@ jobs:\n steps:\n"

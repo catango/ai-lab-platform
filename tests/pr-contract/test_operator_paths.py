@@ -218,7 +218,7 @@ class ReadingTheValues(unittest.TestCase):
     def test_this_repositorys_own_file_reads_back(self):
         parsed = config.parse_yaml((helpers.ROOT / "config" / "project.yaml").read_text())
         self.assertEqual(config.operator_paths(parsed), OWN_PATHS)
-        self.assertEqual(config.operator_endpoints(parsed), ("api.github.com",))
+        self.assertEqual(config.operator_endpoints(parsed), ("api.github.com", "github.com"))
         # CR-57 PR 5 and 6: the repository's own file and the code default both list amd64 only.
         self.assertEqual(config.architectures(parsed), (config.Arch("amd64", "ubuntu-24.04", "ubuntu-24.04"),))
 

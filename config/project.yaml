@@ -49,3 +49,4 @@ operator_paths:
 # closed when the key is missing while `operator_paths` is not empty. One plain host name per line; no scheme, port, or path.
 operator_endpoints:
   - api.github.com
+  - github.com
