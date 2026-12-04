@@ -2,7 +2,7 @@
 
 The names of the facts are the contract with the engine (`e2e_engine_pr`, and the fake in `tests/operator/e2e_fake_executors.py` is its specification).
 The formats follow the scripts of the template at the pinned commit (`initialize-project`, `review-threads`, `template-sync`); where a format changes,
-a fact is `None` and the assertion that reads it fails, which a pin move shows (plan row 14). Standard library only.
+a fact is `None` and the assertion that reads it fails, which a pin move shows (the pin is v0.1.1 since plan row 14). Standard library only.
 """
 import json
 import re

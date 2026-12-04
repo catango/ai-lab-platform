@@ -18,13 +18,13 @@ def text(**over):
 
 
 class ThePinFile(unittest.TestCase):
-    def test_the_pin_file_of_the_repository_is_set_to_the_first_pin(self):
-        """Plan row 14: the commit of the template tag v0.1.1; a later pin move changes these values in a pin PR."""
+    def test_the_pin_file_of_the_repository_is_set_and_valid(self):
+        """Plan row 14: the shipped pin is set. Properties only: a pin move changes the values and needs no edit of this test."""
         pins = e2e_pins.load(REAL)
         self.assertFalse(pins.unset)
         self.assertIsNone(pins.refusal())
-        self.assertEqual("catango/ai-software-template", pins.template_repo)
-        self.assertEqual("058eb8e41e7d3124b3cb977ac1b2970ab7d7ca24", pins.template_commit)
+        self.assertRegex(pins.template_commit, r"[0-9a-f]{40}")
+        self.assertRegex(pins.template_repo, r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
         self.assertEqual(("amd64",), pins.gate_arches)
 
     def test_an_unset_fixture_pin_refuses_apply(self):

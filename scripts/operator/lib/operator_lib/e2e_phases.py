@@ -91,7 +91,7 @@ _PULL = "machine GET /repos/{owner}/{run}/pulls/{n}"
 _GQL = "machine POST /graphql"
 _CONFIG = "machine GET /repos/{owner}/{run}/contents/{path}"
 # The calls that the scripts of the template make through the broker, as `scripts/lib/cr_tools/client.py` and `template_sync/publish.py`
-# at v0.1.0 make them. Unverified against a run: the pin PR (row 14) compares them with the template's `gh` grammar, the first real run with GitHub.
+# make them (the pin is v0.1.1 since row 14). Unverified against a run: the pin PR compared them with the template's `gh` grammar, the first real run with GitHub.
 BROKER_CALLS = {
     "checkpoint-tick": ("machine GET /repos/{owner}/{run}/pulls/{n}", "machine PATCH /repos/{owner}/{run}/pulls/{n}"),
     "checkpoint-ready": (_PULL, _GQL),
