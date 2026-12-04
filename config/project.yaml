@@ -50,3 +50,9 @@ operator_paths:
 operator_endpoints:
   - api.github.com
   - github.com
+# Programs that operator scripts may start as a subprocess (plan row 12 of CR-39; the template's `workflow.operator_commands`). Each is also
+# the allowlist that the script passes to operator_lib.process, and tests/operator/test_e2e_portability.py holds the end-to-end run to it.
+operator_commands:
+  - git
+  - python3
+  - bash

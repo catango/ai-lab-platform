@@ -1,0 +1,45 @@
+# The argument forms of `gh` that the `gh` stand-in of the end-to-end run accepts (CR-39 design 15.3, Q25 option A, plan row 12). Read by the
+# stand-in (scripts/operator/lib/operator_lib/e2e_standin.py), which refuses every other form.
+#
+# This is the platform's copy of the template's grammar, template-dev/e2e/gh-grammar.toml: moving the pin of scripts/operator/e2e-pins.toml
+# is a PR that compares the two copies form by form (id, argv, more), the four patterns and the method list, and records the comparison
+# (design 15.2). The body below is the template's file as of its commit 058eb8e, unchanged; tests/operator/test_e2e_standin.py compares a
+# fixture copy of the template's file with this one and checks that the stand-in covers every form.
+schema_version = 1
+
+[kind.path]
+# A REST path of a repository: `repos/` and segments, with an optional query string. No leading slash, no host, no `.` or `..` segment
+# (also not as %2e).
+pattern = '(?!.*%2[eE])repos/(?!\.\.?(?:/|\?|$))[A-Za-z0-9._%-]+(/(?!\.\.?(?:/|\?|$))[A-Za-z0-9._%-]+)*(\?[A-Za-z0-9_.=&%-]+)?'
+
+[kind.method]
+values = ["POST", "PATCH"]
+
+[kind.field]
+# One `-f` (raw string) value: key=value. A key may end in [] (an array field).
+pattern = '[A-Za-z][A-Za-z0-9_]*(\[\])?=.*'
+
+[kind.typed]
+# One `-F` (typed) value: key=value, and the value does not start with `@`: gh reads a local file for `-F key=@file`.
+pattern = '[A-Za-z][A-Za-z0-9_]*(\[\])?=[^@].*|[A-Za-z][A-Za-z0-9_]*(\[\])?='
+
+[kind.query]
+# The `query` field of a GraphQL call. In the scripts it is a string literal (gate check forbidden-api).
+pattern = 'query=.+'
+
+[[form]]
+id = "rest-get"
+argv = ["api", "{path}"]
+
+[[form]]
+id = "rest-write-input"
+argv = ["api", "-X", "{method}", "{path}", "--input", "-"]
+
+[[form]]
+id = "rest-write-field"
+argv = ["api", "-X", "POST", "{path}", "-f", "{field}"]
+
+[[form]]
+id = "graphql"
+argv = ["api", "graphql", "-f", "{query}"]
+more = [["-f", "{field}"], ["-F", "{typed}"]]

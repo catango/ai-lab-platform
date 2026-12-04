@@ -2,6 +2,7 @@
 fake accounts around the fake GitHub. No login, id, or token of a real account is written here: the production values are read from the
 repository's own files, and the test accounts are invented."""
 import ipaddress
+import os
 import socket
 
 import helpers  # noqa: F401
@@ -16,7 +17,7 @@ TOKENS = {role: f"fake-token-{role}-" + "x" * 20 for role in IDS}
 
 
 class ForbiddenSocket(BaseException):
-    """The suite tried to open a socket to an address that is not loopback. A BaseException, so no `except Exception` hides it."""
+    """The suite tried to open a socket to an address that is not loopback (a Unix socket is not an address on a network). A BaseException, so no `except Exception` hides it."""
 
 
 def is_loopback(host):
@@ -34,6 +35,8 @@ _original_connect_ex = socket.socket.connect_ex
 
 def _checked(original):
     def connect(self, address, *args):
+        if isinstance(address, (str, bytes, os.PathLike)) and self.family == socket.AF_UNIX:   # the broker's socket in a private directory: no network
+            return original(self, address, *args)
         if not (isinstance(address, tuple) and is_loopback(address[0])):
             raise ForbiddenSocket("the suite must not open a socket to anything but loopback")
         return original(self, address, *args)

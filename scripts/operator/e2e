@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""e2e: run the software template end to end against throwaway GitHub repositories with three test accounts (CR-39 design section 15).
+
+Dry run (the default): reads the pins and a clone of the template, prints the plan and the confirmation code, and calls nothing. With --apply and the
+typed code it creates, drives, and deletes two throwaway repositories (`e2e-<id>` and `e2e-<id>-tpl`) as three test accounts, and writes a report.
+Tokens are typed at a prompt, kept in this process, and never stored. Claude Code never runs this; the operator user runs it from a release tag.
+"""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+
+from operator_lib import e2e_cli, modes  # noqa: E402
+
+
+def main(argv=None):
+    mode, args = modes.parse_mode(sys.argv[1:] if argv is None else argv, "e2e", e2e_cli.DESCRIPTION, e2e_cli.add_arguments)
+    return e2e_cli.run(mode, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -60,6 +60,14 @@ def _child_env(path, extra):
     return env
 
 
+def _kill(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    proc.wait()
+
+
 def _read(handle, cap):
     handle.seek(0)
     data = handle.read(cap + 1)
@@ -83,12 +91,11 @@ def run(argv, *, allow=DEFAULT_ALLOW, secrets=(), extra_env=None, timeout=60, cw
         try:
             proc.communicate(input=data, timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
-            proc.wait()
+            _kill(proc)
             raise CommandTimeout("command timed out") from None
+        except BaseException:   # an interrupt of the wrapper (SIGINT, SIGTERM) must not leave the child running (CR-39 row 12)
+            _kill(proc)
+            raise
         stdout, cut_out = _read(out, max_output)
         stderr, cut_err = _read(err, max_output)
     return Result(proc.returncode, stdout, stderr, cut_out or cut_err)

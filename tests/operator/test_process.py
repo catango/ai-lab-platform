@@ -131,5 +131,25 @@ class Output(Stubs):
             self.run_cmd(["git", "x"], path="/nonexistent-directory")
 
 
+class Interrupt(Stubs):
+    def test_an_interrupt_of_the_caller_kills_the_child_and_its_group(self):
+        """CR-39 row 12: SIGINT or SIGTERM of the wrapper must not leave a running git or script behind."""
+        import signal
+        pidfile = self.bin / "pid"
+        self.stub("sleeper", f"echo $$ > {pidfile}; sleep 30")
+
+        def interrupt(signum, frame):
+            raise KeyboardInterrupt
+        old = signal.signal(signal.SIGALRM, interrupt)
+        self.addCleanup(signal.signal, signal.SIGALRM, old)
+        signal.setitimer(signal.ITIMER_REAL, 0.7)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_cmd(["sleeper"], allow=frozenset({"sleeper"}), timeout=30)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        pid = int(pidfile.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

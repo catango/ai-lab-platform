@@ -311,7 +311,15 @@ class Interrupt(unittest.TestCase):
 class Library(unittest.TestCase):
     FORBIDDEN = {"socket", "ssl", "http", "http.client", "urllib.request", "subprocess", "ftplib", "smtplib", "telnetlib", "asyncio", "multiprocessing"}
 
+    # The library of plan row 11. The modules of row 12 (the wrapper, the broker, the executors) start processes, read the environment, and open
+    # sockets by design; tests/operator/test_e2e_portability.py holds them to their own rules.
+    ENGINE = ("e2e_engine", "e2e_engine_pr", "e2e_graphql", "e2e_guards", "e2e_phases", "e2e_plan", "e2e_policy", "e2e_preflight", "e2e_pseudo",
+              "e2e_record", "e2e_report", "e2e_scenario", "e2e_table")
+
     def modules(self):
+        return [LIB / f"{name}.py" for name in self.ENGINE]
+
+    def all_modules(self):
         return sorted(LIB.glob("e2e_*.py"))
 
     def test_the_engine_modules_import_no_network_or_process_module(self):
@@ -328,15 +336,13 @@ class Library(unittest.TestCase):
             for banned in ("os.environ", "os.system", "os.popen", "getenv", "Popen", "subprocess"):
                 self.assertNotIn(banned, text, f"{path.name}: {banned}")
 
-    def test_there_is_no_entry_point_in_this_row(self):
-        operator = run.ROOT / "scripts" / "operator"
-        self.assertEqual([], [p.name for p in operator.iterdir() if p.name == "e2e" or p.name.startswith("e2e.")])
+    def test_no_engine_module_is_an_entry_point(self):
         for path in self.modules():
             self.assertNotIn("__main__", path.read_text(encoding="utf-8"), path.name)
 
-    def test_the_engine_modules_name_no_login_id_or_address(self):
+    def test_the_modules_name_no_login_id_or_address(self):
         prod = h.production()
-        for path in self.modules():
+        for path in self.all_modules():
             text = path.read_text(encoding="utf-8").lower()
             for login in (prod.approver_login, prod.machine_login):
                 self.assertNotIn(login.lower(), text, path.name)
