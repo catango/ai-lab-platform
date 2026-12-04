@@ -1,0 +1,40 @@
+# The scenarios of the fake GitHub of the end-to-end tests (CR-39 design 15.9, plan row 11): one file that switches behaviours.
+# A scenario is a table of switches; a switch that is not named keeps the default. The shapes that the fake answers with are written by hand
+# from GitHub's documented response shapes (nothing is recorded) and carry no identity. They are not verified against the real API.
+
+[default]
+# The gate's findings are an annotation of the leg `quality-gate-amd64`. That is the template change that the review of the engine asks the
+# approver to decide on; at v0.1.0 the gate writes findings to stdout and the step summary only (see `real-gate-shape`).
+
+# A check that goes red where the design expects green: the init PR's quality-gate fails.
+[red-check]
+red_check = "init"
+
+# GitHub refuses a ruleset with 422.
+[ruleset-422]
+ruleset_422 = "release-tags"
+
+# An invitation that never appears in the invitee's list.
+[invitation-never]
+invitation_never = "machine"
+
+# A rate limit: the API answers 429 after this many requests.
+[rate-limit]
+rate_limit_after = 30
+
+# GitHub refuses the machine account's edit of the approver's review comment.
+[edit-refused]
+edit_refused = true
+
+# An organisation as the owner, a token with scopes that are too few, a token that does not belong to the typed login.
+[owner-organisation]
+owner_type = "Organization"
+
+# Every request is answered with a redirect: the client must not follow it.
+[redirect]
+redirect = true
+
+# The gate as the template writes it at v0.1.0: the leg's only annotation is "Process completed with exit code 1.", the finding is not an
+# annotation, so S7.2 cannot read it through the API calls of the policy table.
+[real-gate-shape]
+real_gate_shape = true

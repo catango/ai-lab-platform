@@ -7,6 +7,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import namedtuple
 
 import operator_lib  # noqa: F401  (puts scripts/ on sys.path)
 from pr_contract.api import MAX_RESPONSE_BYTES, TIMEOUT_SECONDS, _NoRedirect
@@ -16,6 +17,9 @@ METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 _HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,40}")
 _HEADER_VALUE = re.compile(r"[A-Za-z0-9 ./+;=_-]{1,100}")
 _PATH = re.compile(r"/(?!/)[A-Za-z0-9._~%:@!$&'()*+,;=/?-]*")
+
+
+Reply = namedtuple("Reply", "status headers body")
 
 
 class ReadOnlyViolation(Exception):
@@ -45,7 +49,7 @@ class HttpClient:
     def get(self, path):
         return self.request("GET", path)
 
-    def request(self, method, path, body=None):
+    def _build(self, method, path, body):
         if method not in METHODS or (self.read_only and method != "GET"):
             raise ReadOnlyViolation("method not allowed for this client")
         if not isinstance(path, str) or not _PATH.fullmatch(path):
@@ -58,7 +62,10 @@ class HttpClient:
             headers["Content-Type"] = "application/json"
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        request = urllib.request.Request(f"{self._base}{path}", data=data, headers=headers, method=method)
+        return urllib.request.Request(f"{self._base}{path}", data=data, headers=headers, method=method)
+
+    def request(self, method, path, body=None):
+        request = self._build(method, path, body)
         try:
             with self._opener.open(request, timeout=self._timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -74,6 +81,36 @@ class HttpClient:
             return json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError):
             raise ApiError("malformed response") from None
+
+    def exchange(self, method, path, body=None):
+        """Like request, but returns a Reply (status, lower-cased headers, parsed body or None) for every HTTP status below 600 except a
+        redirect, which raises. A refusal is data for the caller (the end-to-end run asserts some). The same checks and limits apply."""
+        request = self._build(method, path, body)
+        try:
+            try:
+                with self._opener.open(request, timeout=self._timeout) as response:
+                    status, headers, raw = getattr(response, "status", 200), getattr(response, "headers", None), response.read(MAX_RESPONSE_BYTES + 1)
+            except urllib.error.HTTPError as error:
+                status, headers = error.code, error.headers
+                try:
+                    raw = error.read(MAX_RESPONSE_BYTES + 1)
+                except (OSError, ValueError):
+                    raw = b""
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
+            raise ApiError(f"network error ({type(error).__name__})") from None
+        if 300 <= status < 400:
+            raise ApiError(f"unexpected redirect (HTTP {status})")
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ApiError("response too large")
+        parsed = None
+        if raw:
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                if status < 400:
+                    raise ApiError("malformed response") from None
+        flat = {str(k).lower(): str(v) for k, v in headers.items()} if headers is not None else {}
+        return Reply(status, flat, parsed)
 
     @staticmethod
     def _raise_for_status(error):
