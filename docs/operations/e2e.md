@@ -50,9 +50,9 @@ Otherwise it prints `refused: ...` and exits 1. `operator-run` starts the script
 | Janitor, delete | `--cleanup e2e- --apply` | The same, then the prefix and the owner login again | Deletes the repositories listed |
 
 Dry run, preflight, and apply need `--template-dir`: without it they print a usage line and exit 2. The other modes do not read the pin file or the
-template. Preflight and apply are **refused (exit 1)** while `template_commit` in the pin file is empty (it is until plan row 14 sets it) or while
+template. Preflight and apply are **refused (exit 1)** while `template_commit` in the pin file is empty (the shipped pin is set, to the commit of the template tag `v0.1.1`, since plan row 14) or while
 `gate_arches` is empty or names anything but `amd64`. `gate_arches` is the list of architectures written into the **generated** project's
-configuration, one gate leg `quality-gate-<arch>` each; the generated project is amd64 only (design 15.1). The dry run works with the pin unset.
+configuration, one gate leg `quality-gate-<arch>` each; the generated project is amd64 only (design 15.1). The dry run works with an unset pin.
 
 These are usage errors (exit 2): `--dry-run` with `--apply`; more than one of `--preflight`, `--facts`, `--record`, `--cleanup`; `--apply` with
 `--preflight`, `--facts`, or `--record` (it goes with `--cleanup` only); `--last` without `--facts` or `--record`; `--facts` or `--record` with
@@ -115,7 +115,7 @@ git -C <template-dir> checkout --detach <pinned-commit>
 The script then checks, with local `git` only, that `origin` is `https://github.com/<template-repo>` (with or without `.git`), HEAD is
 `<pinned-commit>`, the tree is clean (no untracked file either), the commit is contained in `refs/remotes/origin/HEAD`, and the template's `gh`
 grammar file equals the one of this repository. Any difference prints `refused: ...` and exits 1; nothing was called. A difference in the grammar
-is a pin pull request's to fix, not yours. While the pin is unset the dry run reads the scenario from the clone and skips these checks.
+is a pin pull request's to fix, not yours. With an unset pin (not the shipped state) the dry run reads the scenario from the clone and skips these checks.
 
 ### 1.4 Check that the operator machine keeps nothing (operator user, once and after each run)
 

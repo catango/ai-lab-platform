@@ -150,9 +150,9 @@ class TheContract(unittest.TestCase):
         self.assertIn("parse_mode", text)
         self.assertIn("sys.dont_write_bytecode = True", text)
 
-    def test_the_pin_file_is_not_in_the_operator_state_and_has_no_commit_yet(self):
+    def test_the_pin_file_is_not_in_the_operator_state_and_carries_a_full_commit(self):
         pins = (helpers.OPERATOR_DIR / "e2e-pins.toml").read_text(encoding="utf-8")
-        self.assertRegex(pins, r'(?m)^template_commit = ""$')
+        self.assertRegex(pins, r'(?m)^template_commit = "[0-9a-f]{40}"$')
 
 
 if __name__ == "__main__":
