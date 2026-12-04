@@ -91,7 +91,7 @@ class Fake:
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _serve
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = http.server.ThreadingHTTPServer(("localhost", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         return self
@@ -271,6 +271,6 @@ class LoopbackOpener:
         self.seen_hosts.append((parts.scheme, parts.hostname))
         if (parts.scheme, parts.hostname) != ("https", "api.github.com"):
             raise urllib.error.URLError("the test opener only serves the GitHub API host")
-        url = f"http://127.0.0.1:{self.port}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+        url = f"http://localhost:{self.port}{parts.path}" + (f"?{parts.query}" if parts.query else "")
         forwarded = urllib.request.Request(url, data=request.data, headers=dict(request.header_items()), method=request.get_method())
         return self._inner.open(forwarded, timeout=timeout)

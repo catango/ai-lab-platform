@@ -1,6 +1,7 @@
 """Shared setup for the end-to-end engine tests: the loopback-only socket guard, the production values of this repository, and a world of
 fake accounts around the fake GitHub. No login, id, or token of a real account is written here: the production values are read from the
 repository's own files, and the test accounts are invented."""
+import ipaddress
 import socket
 
 import helpers  # noqa: F401
@@ -8,7 +9,6 @@ from operator_lib import e2e_guards, e2e_policy
 
 import fake_e2e_github as fakes
 
-LOOPBACK = ("127.0.0.1", "::1", "localhost")
 OWNER, APPROVER, MACHINE = "exampleowner", "exampleapprover", "examplemachine"
 IDS = {"owner": 9101, "approver": 9102, "machine": 9103}
 RUN_ID = "e2e-abcd1234"
@@ -19,14 +19,22 @@ class ForbiddenSocket(BaseException):
     """The suite tried to open a socket to an address that is not loopback. A BaseException, so no `except Exception` hides it."""
 
 
+def is_loopback(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 _original_connect = socket.socket.connect
 _original_connect_ex = socket.socket.connect_ex
 
 
 def _checked(original):
     def connect(self, address, *args):
-        host = address[0] if isinstance(address, tuple) else None
-        if host not in LOOPBACK:
+        if not (isinstance(address, tuple) and is_loopback(address[0])):
             raise ForbiddenSocket("the suite must not open a socket to anything but loopback")
         return original(self, address, *args)
     return connect
