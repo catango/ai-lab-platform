@@ -99,7 +99,8 @@ Do this once per account, in a browser profile used for nothing else.
 After the approver has created `<release-tag>`, the operator admin installs the project's scripts at that tag as [operator.md](operator.md)
 section 4 describes (the whole project list as `-e @file`, dry run first, then apply). The operator user then runs `operator-check` as usual.
 
-**Result:** `operator-run <platform-project> scripts/operator/e2e --template-dir <template-dir>` prints the dry run (section 3.2). The operator
+**Result:** run as the **operator user**, not as the operator admin, `operator-run <platform-project> scripts/operator/e2e --template-dir <template-dir>`
+prints the dry run (section 3.2). Any other account, the operator admin included, is refused, because the run lock belongs to the operator user. The operator
 machine holds no token and no test-account identity: the script reads none from a file.
 
 ### 1.3 Clone the template at the pinned commit (operator user, per pin)

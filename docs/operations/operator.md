@@ -114,11 +114,14 @@ ansible-playbook -i ansible/inventory/localhost.yml ansible/operator.yml --check
 ```
 
 A name is plain, lower case, and unique, and every source must be a clone at a release tag; the configuration checks both before it changes
-anything. The scripts are installed root-owned under `/opt/ai-lab/operator`. Each project has its own output directory (mode 0700) under
+anything. The scripts are installed root-owned under `/opt/ai-lab/operator`: a project's `scripts/operator`, and `scripts/pr_contract` where the
+project has it, because the scripts import that package, and `config/project.yaml` and `preset.toml` where it has them, because `e2e` reads them.
+The scripts check the release from the root-owned `RELEASE` marker of the installation (there is no git clone there). Each project has its own output directory (mode 0700) under
 `/var/lib/ai-lab/operator`, and runs are one at a time.
 
 The operator user starts a script **only** with `operator-run`, which takes the project and a path inside its installation, starts the script in the
-project's output directory with a clean environment, and refuses a second run while one is in progress:
+project's output directory with a clean environment, and refuses a second run while one is in progress. Run it as the operator user, not as the
+operator admin: the run lock belongs to the operator user (mode 0600), so any other account is refused:
 
 ```bash
 operator-run <project> <script> [argument...]

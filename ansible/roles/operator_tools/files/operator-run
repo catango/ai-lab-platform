@@ -7,7 +7,7 @@ and a script that lies inside that project's installation and is root-owned. Run
 and refuses a second run while the first is in progress. The script starts in the project's own output directory (mode 0700) with a
 clean environment: the environment of the caller, and so any credential in it, is not passed on (a script prompts for its own
 credentials, OC-4). It reads and writes no credential itself.
-Exit status: the script's own; 1 for a refusal of the run (lock, project, script); 2 for a usage error or a run from anywhere but the
+Exit status: the script's own; 1 for a refusal of the run (lock that cannot be opened or is held, project, script); 2 for a usage error or a run from anywhere but the
 installation.
 """
 import fcntl
@@ -82,7 +82,17 @@ def main(argv, here=HERE, trusted=(0,), chain_top="/", state="/var/lib/ai-lab/op
         print(f"operator-run: refused: {reason}", file=sys.stderr)
         return 1
     output = os.path.join(state, "output", project)
-    lock = acquire(os.path.join(state, "run.lock"))
+    lock_path = os.path.join(state, "run.lock")
+    try:
+        lock = acquire(lock_path)
+    except FileNotFoundError:
+        print(f"operator-run: refused: the run lock {lock_path} does not exist; ask the operator admin to re-run the operator configuration, "
+              "which creates it", file=sys.stderr)
+        return 1
+    except OSError:  # PermissionError, or a link in place of the file (O_NOFOLLOW): not the operator user, or the lock has another owner or mode
+        print(f"operator-run: refused: the run lock {lock_path} cannot be opened; run as the operator user (the owner of the lock, mode 0600), "
+              "or ask the operator admin to re-run the operator configuration", file=sys.stderr)
+        return 1
     if lock is None:
         print("operator-run: refused: another operator run is in progress", file=sys.stderr)
         return 1
