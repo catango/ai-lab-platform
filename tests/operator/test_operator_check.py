@@ -556,6 +556,41 @@ class Launcher(Case):
         self.assertEqual(self.run_launcher(machine, "platform", "scripts/operator/show-environment"), 7)
         self.assertEqual(self.run_launcher(machine, "platform", "scripts/operator/show-environment"), 7, "the lock is released after a run")
 
+    def refused_lock(self, machine):
+        """Run with a lock that cannot be opened: (status, stderr). A traceback would escape as an exception and fail the test."""
+        with mock.patch("sys.stderr") as err:
+            code = self.run_launcher(machine, "platform", "scripts/operator/show-environment")
+        return code, "".join(call.args[0] for call in err.write.call_args_list)
+
+    def test_a_lock_that_cannot_be_opened_is_refused_with_a_message_not_a_traceback(self):
+        machine = self.installed()
+        lock = machine.state / "run.lock"
+        for case, expected in (("permission", "cannot be opened; run as the operator user"),
+                               ("missing", "does not exist; ask the operator admin to re-run the operator configuration"),
+                               ("link", "cannot be opened; run as the operator user")):
+            with self.subTest(case=case):
+                if case == "permission":
+                    with mock.patch("os.open", side_effect=PermissionError(13, "Permission denied", str(lock))):
+                        code, text = self.refused_lock(machine)
+                elif case == "missing":
+                    lock.unlink()
+                    code, text = self.refused_lock(machine)
+                else:
+                    lock.unlink()
+                    (machine.base / "elsewhere").write_text("")
+                    lock.symlink_to(machine.base / "elsewhere")
+                    code, text = self.refused_lock(machine)
+                self.assertEqual(code, 1)
+                self.assertTrue(text.startswith("operator-run: refused: the run lock "), text)
+                self.assertIn(expected, text)
+                self.assertEqual(len(text.strip().splitlines()), 1, "the refusal is one line")
+                self.assertNotIn("Traceback", text)
+                self.assertNotIn("Permission denied", text)  # nothing of the system error text, which carries a path
+                self.assertNotIn(str(machine.base / "elsewhere"), text)
+                self.assertFalse((machine.state / "output" / "platform" / "names.txt").exists(), "the script must not have started")
+                lock.unlink(missing_ok=True)
+                machine.write(lock, "", 0o600)
+
     def test_a_project_that_is_not_installed_or_a_bad_name_is_refused(self):
         machine = self.installed()
         for project in ("nothing", "../platform", "Platform", ""):
