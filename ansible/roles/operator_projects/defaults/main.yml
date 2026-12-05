@@ -4,11 +4,15 @@ operator_projects:
   - name: "{{ (lookup('ansible.builtin.file', repo_root ~ '/config/project.yaml') | from_yaml).project.name }}"
     source: "{{ repo_root }}"
 
-# The paths of a project's clone that are installed, relative to the clone (one list: the copy, the modes, and the import test of
-# tests/operator/test_operator_imports.py read it). The operator scripts import the pr-contract package from scripts/ next to them
-# (operator_lib/__init__.py puts the installation's scripts/ on sys.path), so it travels with them. A listed path that the clone does not
-# have is skipped (another project has no scripts/pr_contract); scripts/operator is the one a project must have. Each is a directory
-# directly below scripts/.
+# The paths of a project's clone that are installed, relative to the clone: the one list that the copy, the modes, and the tests read
+# (tests/operator/test_operator_imports.py builds a tree from it). Each entry is a plain file or a directory at most one directory below
+# the root of the clone. The operator scripts import the pr-contract package from scripts/ next to them (operator_lib/__init__.py puts the
+# installation's scripts/ on sys.path), and e2e reads the production accounts from config/project.yaml and preset.toml of the installation
+# (e2e_guards.load_production), so these travel with them. The installed scripts have no git clone, so nothing else may be read from
+# outside this list. An entry that the clone does not have is skipped (another project has no scripts/pr_contract or preset.toml);
+# scripts/operator is the one a project must have.
 operator_project_install_paths:
   - scripts/operator
   - scripts/pr_contract
+  - config/project.yaml
+  - preset.toml

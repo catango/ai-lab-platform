@@ -204,21 +204,31 @@ installed_modes_are_safe() {
     fail "$2: an installed file is executable but not 0755"
 }
 
-# installed_library_imports CLONE PROJECT: the installed scripts/pr_contract is the clone's (the operator scripts import it from the installation's
-# scripts/), and the operator user, in an isolated interpreter with only the installed library on the path, imports every module of operator_lib
-# (the real library: it runs no script and makes no network call). The unit test tests/operator/test_operator_imports.py does the same on a
-# temporary tree; this is the installation the playbook made.
+# installed_library_imports CLONE PROJECT: the installed scripts/pr_contract, config/project.yaml, and preset.toml are the clone's (the operator
+# scripts import the package from the installation's scripts/, and e2e reads the other two), and the operator user, in an isolated interpreter
+# with only the installed library on the path, imports every module of operator_lib, loads the production accounts of the installed files, and
+# passes the release check of the installation (its root-owned RELEASE marker, no git). The real library: it runs no script and makes no
+# network call. The unit tests tests/operator/test_operator_imports.py and test_installed_release.py do the same on temporary trees; this is
+# the installation that the playbook made.
 installed_library_imports() {
-  local clone=$1 root="$TOOLS/projects/$2"
+  local clone=$1 root="$TOOLS/projects/$2" path
   [[ -d $root/scripts/pr_contract ]] || fail "$2: scripts/pr_contract is not installed beside the operator scripts"
   diff -r -x __pycache__ "$clone/scripts/pr_contract" "$root/scripts/pr_contract" >/dev/null || fail "$2: the installed scripts/pr_contract differs from the clone's"
-  runuser -u "$AI" -- python3 -I -B -c 'import importlib, pkgutil, sys
+  for path in config/project.yaml preset.toml; do
+    cmp -s "$clone/$path" "$root/$path" || fail "$2: the installed $path is missing or differs from the clone's"
+  done
+  runuser -u "$AI" -- python3 -I -B -c 'import importlib, os, pkgutil, sys
 sys.path.insert(0, sys.argv[1])
 import operator_lib
-names = [m.name for m in pkgutil.iter_modules(operator_lib.__path__, "operator_lib.")]
+names = sorted(m.name for m in pkgutil.iter_modules(operator_lib.__path__, "operator_lib."))
+files = sorted("operator_lib." + f[:-3] for f in os.listdir(operator_lib.__path__[0]) if f.endswith(".py") and f != "__init__.py")
+assert names and names == files, (names, files)
 for name in names:
     importlib.import_module(name)
-assert len(names) > 20, names' "$root/scripts/operator/lib" || fail "$2: the operator user cannot import the installed operator library"
+from operator_lib import e2e_guards, release
+e2e_guards.load_production(sys.argv[2])
+check = release.check_release_commit(sys.argv[2])
+assert check.ok, check.reason' "$root/scripts/operator/lib" "$root" || fail "$2: the operator user cannot use the installed operator library and files"
 }
 
 verify() {

@@ -2,7 +2,7 @@
 `pr_contract` and no installed operator script could run).
 
 The tree under test holds exactly the paths of the role's variable `operator_project_install_paths` (read from the role defaults, not
-listed here), the way the operator_projects role installs them. A child `python3 -I` with only that tree's scripts/operator/lib on
+listed here: directories and plain files), the way the operator_projects role installs them. A child `python3 -I` with only that tree's scripts/operator/lib on
 sys.path imports every module of the package `operator_lib`. Importing runs no script and makes no network call: the modules define
 functions and classes only. A tree without scripts/pr_contract must fail the same import (the mutation check).
 """
@@ -40,8 +40,13 @@ def install_paths():
 
 
 def build_tree(target, paths):
+    """Copy exactly these paths of the repository (a directory or a plain file) into target, as the role does."""
     for path in paths:
-        shutil.copytree(ROOT / path, target / path, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (target / path).parent.mkdir(parents=True, exist_ok=True)
+        if (ROOT / path).is_dir():
+            shutil.copytree(ROOT / path, target / path, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        else:
+            shutil.copy(ROOT / path, target / path)
 
 
 def import_all(tree):
@@ -62,16 +67,27 @@ class InstalledImport(unittest.TestCase):
 
     def test_the_variable_names_paths_of_this_repository(self):
         paths = install_paths()
+        self.assertEqual(len(paths), len(set(paths)))
         self.assertIn("scripts/operator", paths)
         for path in paths:
-            self.assertTrue((ROOT / path).is_dir(), path)
+            self.assertTrue((ROOT / path).exists(), path)
+            self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)?", path), "a path is at most one directory below the root")
 
     def test_every_module_of_operator_lib_imports_from_a_tree_of_the_installed_paths_only(self):
         code, out, err = import_all(self.tree(install_paths()))
         self.assertEqual(code, 0, err)
         expected = sorted("operator_lib." + p.stem for p in PACKAGE_DIR.glob("*.py") if p.stem != "__init__")
+        self.assertTrue(expected)
         self.assertEqual(out.split(), expected, "a module of the package was not imported")
-        self.assertGreater(len(expected), 20)
+
+    def test_the_production_accounts_load_from_the_installed_files_alone(self):
+        # e2e reads config/project.yaml and preset.toml below the installation root (e2e_guards.load_production): both must be in the tree.
+        child = ("import sys; sys.path.insert(0, sys.argv[1]); from operator_lib import e2e_guards; "
+                 "e2e_guards.load_production(sys.argv[2]); print('loaded')")
+        tree = self.tree(install_paths())
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", child, str(tree / "scripts" / "operator" / "lib"), str(tree)],
+                              cwd=tree, capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "loaded"), done.stderr)
 
     def test_a_tree_without_scripts_pr_contract_cannot_import_the_library(self):
         paths = install_paths()

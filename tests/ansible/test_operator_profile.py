@@ -224,13 +224,29 @@ class Tools(unittest.TestCase):
         for line in ("state: directory", "recurse: true", "follow: false", "owner: root", "group: root", 'mode: "u=rwX,go=rX"',
                      'become: "{{ ai_lab_become }}"', 'path: "{{ operator_project_dir }}/{{ item }}"'):
             self.assertIn(line, modes)
-        # Both tasks loop over the paths that exist in the clone, from the one variable of the role defaults.
-        for task in (copy, modes):
-            self.assertIn("loop: \"{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}\"", task)
-        self.assertIn('loop: "{{ operator_project_install_paths }}"', one[one.index("- name: Look for each installed path"):one.index("- name: The clone has")])
-        defaults = (ANSIBLE / "roles" / "operator_projects" / "defaults" / "main.yml").read_text()
-        self.assertRegex(defaults, r"(?m)^operator_project_install_paths:\n  - scripts/operator\n  - scripts/pr_contract\n")
         self.assertEqual(copy.count("mode:"), 2)  # mode and directory_mode: the top level only, never a substitute for the task above
+        # The plain files of the list get the same owner and mode, with no link followed.
+        files = modes[modes.index("- name: Set the modes of the installed files"):]
+        for line in ("state: file", "follow: false", "owner: root", "group: root", 'mode: "u=rwX,go=rX"', 'become: "{{ ai_lab_become }}"'):
+            self.assertIn(line, files)
+
+    def test_the_role_installs_what_the_one_variable_lists_and_the_variable_has_the_required_entries(self):
+        # One source (B): the defaults list the paths; the stat, the copy and the mode tasks read the lists made from it, never a path.
+        defaults = (ANSIBLE / "roles" / "operator_projects" / "defaults" / "main.yml").read_text()
+        block = re.search(r"(?m)^operator_project_install_paths:\n((?:  - \S+\n)+)", defaults)
+        self.assertIsNotNone(block, "the variable is a plain block list")
+        listed = re.findall(r"  - (\S+)\n", block.group(1))
+        # scripts/operator: the scripts; scripts/pr_contract: what operator_lib imports; config/project.yaml and preset.toml: what e2e reads.
+        for required in ("scripts/operator", "scripts/pr_contract", "config/project.yaml", "preset.toml"):
+            self.assertIn(required, listed)
+        one = tasks("operator_projects", "one.yml")
+        present = tasks("operator_projects", "present.yml")
+        self.assertIn("include_tasks: present.yml", one)
+        self.assertIn('loop: "{{ operator_project_install_paths }}"', present)
+        for name in ("operator_project_found", "operator_project_found_dirs"):
+            self.assertIn(f"loop: \"{{{{ {name}", one)
+        install = one[one.index("- name: The installation directory and the directories"):one.index("- name: Record the release")]
+        self.assertNotIn("scripts/", re.sub(r"(?m)^\s*#.*$", "", install), "the copy and the mode tasks read the lists, never a path")
 
     def test_the_run_lock_and_the_output_directories_are_the_operator_users_and_private(self):
         text = tasks("operator_tools")
@@ -421,6 +437,53 @@ class ProjectList(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0, out)
                 self.assertIn("operator_projects needs at least one project", out)
                 self.assertEqual(out.count("FAILED!"), 1, out)
+
+
+@unittest.skipUnless(HAVE_ANSIBLE, "ansible-playbook and git are required")
+class InstalledPaths(unittest.TestCase):
+    """present.yml (the read-only half of the install) against throw-away source trees: what a clone has decides what is installed."""
+
+    def play(self, directories, files):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        source = tmp / "source"
+        for rel in directories:
+            (source / rel).mkdir(parents=True)
+        for rel in files:
+            (source / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / rel).write_text("x\n")
+        (tmp / "play.yml").write_text(
+            "- hosts: all\n  connection: local\n  gather_facts: false\n  tasks:\n"
+            "    - ansible.builtin.import_role: {name: operator_projects, tasks_from: present}\n"
+            "    - ansible.builtin.debug:\n"
+            "        msg: \"FOUND=[{{ operator_project_found | join(',') }}] DIRS=[{{ operator_project_found_dirs | join(',') }}]\"\n")
+        (tmp / "vars.json").write_text(json.dumps({"operator_project": {"name": "p", "source": str(source)}}))
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "ANSIBLE_HOME": str(tmp), "ANSIBLE_LOCAL_TEMP": str(tmp),
+               "ANSIBLE_ROLES_PATH": str(ANSIBLE / "roles"), "ANSIBLE_NOCOLOR": "1", "LC_ALL": "C.UTF-8"}
+        done = subprocess.run(["ansible-playbook", "-i", str(ANSIBLE / "inventory" / "localhost.yml"), str(tmp / "play.yml"),
+                               "-e", f"repo_root={ROOT}", "-e", f"@{tmp / 'vars.json'}"],
+                              capture_output=True, text=True, env=env, cwd=tmp, timeout=120, check=False)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_a_clone_without_the_optional_paths_installs_what_it_has(self):
+        code, out = self.play(["scripts/operator"], ["config/project.yaml"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("FOUND=[scripts/operator,config/project.yaml] DIRS=[scripts/operator]", out)
+
+    def test_a_clone_with_every_listed_path_has_all_of_them_found(self):
+        code, out = self.play(["scripts/operator", "scripts/pr_contract"], ["config/project.yaml", "preset.toml"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("FOUND=[scripts/operator,scripts/pr_contract,config/project.yaml,preset.toml] "
+                      "DIRS=[scripts/operator,scripts/pr_contract]", out)
+
+    def test_a_clone_without_operator_scripts_fails_with_the_message(self):
+        code, out = self.play(["scripts/pr_contract"], ["config/project.yaml", "preset.toml"])
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("the clone of this project has no scripts/operator, so there is nothing to install", out)
 
 
 if __name__ == "__main__":

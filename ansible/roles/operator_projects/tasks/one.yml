@@ -36,32 +36,22 @@
       when: (operator_project_current.content | default('') | b64decode) != operator_project_marker
       become: "{{ ai_lab_become }}"
 
-    - name: The installation directory, owned by root
+    - name: Find out which of the installed paths this clone has
+      ansible.builtin.include_tasks: present.yml
+
+    # The directories that hold the installed paths (scripts, config): root-owned, 0755. A path is at most one directory below the project
+    # root, so each has a single parent; the project directory itself is created with them.
+    - name: The installation directory and the directories of the installed paths, owned by root
       ansible.builtin.file:
-        path: "{{ operator_project_dir }}/scripts"
+        path: "{{ operator_project_dir }}/{{ item }}"
         state: directory
         owner: root
         group: root
         mode: "0755"
+      loop: "{{ operator_project_found | map('dirname') | select | unique | list }}"
       become: "{{ ai_lab_become }}"
 
-    # A project's clone may lack a listed path (another project has no scripts/pr_contract): lstat tells which exist, and only those are
-    # installed. The operator scripts themselves are not optional.
-    - name: Look for each installed path in the clone
-      ansible.builtin.stat:
-        path: "{{ operator_project.source }}/{{ item }}"
-        follow: false
-      register: operator_project_present
-      check_mode: false
-      loop: "{{ operator_project_install_paths }}"
-
-    - name: The clone has operator scripts
-      ansible.builtin.assert:
-        that: operator_project_present.results | selectattr('item', 'equalto', 'scripts/operator') | selectattr('stat.exists') | list | length == 1
-        quiet: true
-        fail_msg: "the clone of this project has no scripts/operator, so there is nothing to install"
-
-    - name: Install the operator scripts and the pr-contract package of the release (root-owned, not writable by others, executable where the source is)
+    - name: Install the operator scripts, the pr-contract package, and the files they read (root-owned, not writable by others, executable where the source is)
       ansible.builtin.copy:
         src: "{{ operator_project.source }}/{{ item }}"
         dest: "{{ operator_project_dir }}/{{ item | dirname }}/"
@@ -70,7 +60,7 @@
         group: root
         mode: "u=rwX,go=rX"
         directory_mode: "0755"
-      loop: "{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+      loop: "{{ operator_project_found }}"
       become: "{{ ai_lab_become }}"
 
     # The copy above applies mode and directory_mode to the top-level destination only: a recursive remote copy keeps the modes of the
@@ -85,7 +75,18 @@
         owner: root
         group: root
         mode: "u=rwX,go=rX"
-      loop: "{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+      loop: "{{ operator_project_found_dirs }}"
+      become: "{{ ai_lab_become }}"
+
+    - name: Set the modes of the installed files that are not in a directory of the list
+      ansible.builtin.file:
+        path: "{{ operator_project_dir }}/{{ item }}"
+        state: file
+        follow: false
+        owner: root
+        group: root
+        mode: "u=rwX,go=rX"
+      loop: "{{ operator_project_found | difference(operator_project_found_dirs) }}"
       become: "{{ ai_lab_become }}"
 
     - name: Record the release (written last, so a half installation has no marker and the operator check fails)
