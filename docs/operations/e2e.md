@@ -50,9 +50,9 @@ Otherwise it prints `refused: ...` and exits 1. `operator-run` starts the script
 | Janitor, delete | `--cleanup e2e- --apply` | The same, then the prefix and the owner login again | Deletes the repositories listed |
 
 Dry run, preflight, and apply need `--template-dir`: without it they print a usage line and exit 2. The other modes do not read the pin file or the
-template. Preflight and apply are **refused (exit 1)** while `template_commit` in the pin file is empty (it is until plan row 14 sets it) or while
+template. Preflight and apply are **refused (exit 1)** while `template_commit` in the pin file is empty (the shipped pin is set, to the commit of the template tag `v0.1.1`, since plan row 14) or while
 `gate_arches` is empty or names anything but `amd64`. `gate_arches` is the list of architectures written into the **generated** project's
-configuration, one gate leg `quality-gate-<arch>` each; the generated project is amd64 only (design 15.1). The dry run works with the pin unset.
+configuration, one gate leg `quality-gate-<arch>` each; the generated project is amd64 only (design 15.1). The dry run works with an unset pin.
 
 These are usage errors (exit 2): `--dry-run` with `--apply`; more than one of `--preflight`, `--facts`, `--record`, `--cleanup`; `--apply` with
 `--preflight`, `--facts`, or `--record` (it goes with `--cleanup` only); `--last` without `--facts` or `--record`; `--facts` or `--record` with
@@ -115,7 +115,7 @@ git -C <template-dir> checkout --detach <pinned-commit>
 The script then checks, with local `git` only, that `origin` is `https://github.com/<template-repo>` (with or without `.git`), HEAD is
 `<pinned-commit>`, the tree is clean (no untracked file either), the commit is contained in `refs/remotes/origin/HEAD`, and the template's `gh`
 grammar file equals the one of this repository. Any difference prints `refused: ...` and exits 1; nothing was called. A difference in the grammar
-is a pin pull request's to fix, not yours. While the pin is unset the dry run reads the scenario from the clone and skips these checks.
+is a pin pull request's to fix, not yours. With an unset pin (not the shipped state) the dry run reads the scenario from the clone and skips these checks.
 
 ### 1.4 Check that the operator machine keeps nothing (operator user, once and after each run)
 
@@ -318,7 +318,7 @@ gh issue comment 39 --repo <owner>/<repo> --body-file <record-file>
 | When | Who | Step | Result |
 |---|---|---|---|
 | Before every run | Approver | Audit each of the three accounts: Settings, Developer settings shows no token left, no OAuth app or GitHub App; SSH and GPG keys is empty; two-factor authentication is on; the sessions page shows no session you do not know; the security log shows nothing unexpected | yes or no per line. A no: stop, change the password, revoke sessions, and tell Claude Code |
-| A template change that the run should cover | Claude Code proposes, approver reviews, operator admin installs | **Move the pinned template commit:** a pull request of this repository changes `template_commit` in `scripts/operator/e2e-pins.toml`. Before the approver merges it they check that the commit is on the template's default branch: `git -C <template-dir> merge-base --is-ancestor <commit> refs/remotes/origin/HEAD && echo yes`. The approver then creates a release tag, the operator admin installs it (section 1.2), and the operator user moves the clone (section 1.3) | The dry run prints the new pin state and another code |
+| A template change that the run should cover | Claude Code proposes, approver reviews, operator admin installs | **Move the pinned template commit:** a pull request of this repository changes `template_commit` in `scripts/operator/e2e-pins.toml` (the tests read the pin by properties, so no test edit is needed). Claude Code records these checks in the pull request body (T-28, plan row 14), all local and on a clean detached checkout of the new commit: the pin file loads (`e2e_pins`); `e2e_template.verify`, `tree`, and `load` pass; the `gh` grammar of the template equals `scripts/operator/e2e-gh-grammar.toml` (`check_grammar`, and form by form); the five GraphQL documents of the template's `scripts/lib/cr_tools/client.py` equal those of `e2e_graphql.py` and none is missing; the template's CI manifest declares each architecture of `gate_arches`; and the engine (`e2e_engine`, fake GitHub) runs the new scenario to `result=pass`. Before the approver merges it they check that the commit is on the template's default branch: `git -C <template-dir> merge-base --is-ancestor <commit> refs/remotes/origin/HEAD && echo yes`. The approver then creates a release tag, the operator admin installs it (section 1.2), and the operator user moves the clone (section 1.3) | The dry run prints the new pin state and another code |
 | After any platform release tag that changes the script | Operator admin | Install the tag (section 1.2) | `operator-check` passes |
 | Once a year, and when GitHub announces a terms change | Approver | Repeat section 0 | yes or no, with the date |
 | Once a year | Approver | Check each account's recovery codes and authenticator, and that the accounts still exist | yes or no |

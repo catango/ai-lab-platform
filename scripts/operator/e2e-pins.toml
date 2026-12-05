@@ -15,8 +15,9 @@
 #                   design change (its runner label for a public repository, and a run on that architecture), not only a pin. At a pin move the
 #                   pin PR checks that the template's CI manifest declares each listed architecture (plan row 14).
 #
-# Unset: `template_commit = ""`. The run refuses `--apply` while the pin is unset, and without gate_arches. Row 14 sets the values.
+# The first pin (plan row 14) is the commit of the template tag v0.1.1. An unset pin (`template_commit = ""`) would make the run refuse `--apply`,
+# and so would an empty gate_arches. Later pin moves are pull requests of their own (docs/operations/e2e.md section 4).
 schema_version = 1
-template_repo = ""
-template_commit = ""
-gate_arches = []
+template_repo = "catango/ai-software-template"
+template_commit = "058eb8e41e7d3124b3cb977ac1b2970ab7d7ca24"
+gate_arches = ["amd64"]

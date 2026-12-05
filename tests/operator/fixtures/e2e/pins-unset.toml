@@ -1,0 +1,5 @@
+# A fixture pin in the unset state: the shape that the repository shipped before plan row 14. The values are invented.
+schema_version = 1
+template_repo = ""
+template_commit = ""
+gate_arches = []

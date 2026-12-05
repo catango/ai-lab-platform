@@ -1,7 +1,7 @@
 """The GraphQL documents that the end-to-end run may send (CR-39 design 15.4 G-5, plan row 11): a fixed set, compared with the query text.
 
 The five `TEMPLATE_*` documents are the ones that the scripts of the template send through the credential broker, copied from
-`scripts/lib/cr_tools/client.py` of the template at `v0.1.0` (the pin PR of row 14 compares them with the template's `gh` grammar again). `THREADS`
+`scripts/lib/cr_tools/client.py` of the template (the pin is `v0.1.1` since row 14, and the pin PR compared them with that file). `THREADS`
 is the engine's own read of the review threads of S8: it also asks for the REST id of each comment, which the template's query does not. A document
 that reads a repository must name it in the variables `owner` and `name` (`kind` "repo"); one that works by node ID (`kind` "node") can only be held
 to its exact text, the exact set of its variables, and the shape of their values: the repository of such a call is fixed by the earlier read of this

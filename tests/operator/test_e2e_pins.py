@@ -8,6 +8,7 @@ from operator_lib import e2e_confirm, e2e_pins
 
 REAL = helpers.OPERATOR_DIR / "e2e-pins.toml"
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "e2e" / "pins-set.toml"
+UNSET = pathlib.Path(__file__).parent / "fixtures" / "e2e" / "pins-unset.toml"
 
 
 def text(**over):
@@ -17,8 +18,18 @@ def text(**over):
 
 
 class ThePinFile(unittest.TestCase):
-    def test_the_pin_file_of_the_repository_is_unset_and_refuses_apply(self):
+    def test_the_pin_file_of_the_repository_is_set_and_valid(self):
+        """Plan row 14: the shipped pin is set. Properties only: a pin move changes the values and needs no edit of this test."""
         pins = e2e_pins.load(REAL)
+        self.assertFalse(pins.unset)
+        self.assertIsNone(pins.refusal())
+        self.assertRegex(pins.template_commit, r"[0-9a-f]{40}")
+        self.assertRegex(pins.template_repo, r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+        self.assertEqual(("amd64",), pins.gate_arches)
+
+    def test_an_unset_fixture_pin_refuses_apply(self):
+        """The unset state (what the repository shipped before row 14) is tested on a fixture."""
+        pins = e2e_pins.load(UNSET)
         self.assertTrue(pins.unset)
         self.assertEqual("", pins.template_commit)
         self.assertIn("unset", pins.refusal())

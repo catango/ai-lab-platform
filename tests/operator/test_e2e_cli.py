@@ -25,6 +25,7 @@ from operator_lib import e2e_scenario as scenario_lib
 HERE = pathlib.Path(__file__).parent
 FIXTURES = HERE / "fixtures" / "e2e"
 PINS_SET = FIXTURES / "pins-set.toml"
+PINS_UNSET = FIXTURES / "pins-unset.toml"
 PINS_REAL = helpers.OPERATOR_DIR / "e2e-pins.toml"
 DESIRED = helpers.OPERATOR_DIR / "github-desired-state.toml"
 NOW = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
@@ -122,6 +123,20 @@ class T24ConfirmationCode(Base):
         self.assertIn("S0", self.text())
         self.assertFalse(self.state.exists())
 
+    def test_the_dry_run_with_the_pin_of_the_repository_says_set_and_the_pin_digest_changes_the_code(self):
+        """Plan row 14: the shipped pin is set; its digest is part of the code, so it differs from the fixture pin's code."""
+        code, _, _ = self.call(pins=PINS_REAL)
+        self.assertEqual(0, code)
+        self.assertIn("pin: set", self.text())
+        self.assertIn(self.code(PINS_REAL), self.text())
+        self.assertNotEqual(self.code(PINS_REAL), self.code(PINS_SET))
+
+    def test_the_dry_run_works_with_an_unset_fixture_pin_and_says_so(self):
+        code, _, _ = self.call(pins=PINS_UNSET)
+        self.assertEqual(0, code)
+        self.assertIn("pin: unset", self.text())
+        self.assertIn(self.code(PINS_UNSET), self.text())
+
     def test_the_code_follows_the_commit_the_pin_and_the_date(self):
         base = self.code()
         self.assertEqual(8, len(base))
@@ -153,7 +168,7 @@ class T24ConfirmationCode(Base):
         self.assertEqual(0, StubEngine.runs)
 
     def test_apply_is_refused_while_the_pin_is_unset(self):
-        code, answers, secrets = self.call("--apply", pins=PINS_REAL, inputs=["00000000"])
+        code, answers, secrets = self.call("--apply", pins=PINS_UNSET, inputs=["00000000"])
         self.assertEqual(1, code)
         self.assertIn("unset", self.text())
         self.assertEqual(([], []), (answers.prompts, secrets.prompts))
