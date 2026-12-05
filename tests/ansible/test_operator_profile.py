@@ -222,8 +222,14 @@ class Tools(unittest.TestCase):
         modes = one[one.index("- name: Set the modes of the whole installation"):one.index("- name: Record the release")]
         self.assertIn("remote_src: true", copy)
         for line in ("state: directory", "recurse: true", "follow: false", "owner: root", "group: root", 'mode: "u=rwX,go=rX"',
-                     'become: "{{ ai_lab_become }}"', 'path: "{{ operator_project_dir }}/scripts/operator"'):
+                     'become: "{{ ai_lab_become }}"', 'path: "{{ operator_project_dir }}/{{ item }}"'):
             self.assertIn(line, modes)
+        # Both tasks loop over the paths that exist in the clone, from the one variable of the role defaults.
+        for task in (copy, modes):
+            self.assertIn("loop: \"{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}\"", task)
+        self.assertIn('loop: "{{ operator_project_install_paths }}"', one[one.index("- name: Look for each installed path"):one.index("- name: The clone has")])
+        defaults = (ANSIBLE / "roles" / "operator_projects" / "defaults" / "main.yml").read_text()
+        self.assertRegex(defaults, r"(?m)^operator_project_install_paths:\n  - scripts/operator\n  - scripts/pr_contract\n")
         self.assertEqual(copy.count("mode:"), 2)  # mode and directory_mode: the top level only, never a substitute for the task above
 
     def test_the_run_lock_and_the_output_directories_are_the_operator_users_and_private(self):

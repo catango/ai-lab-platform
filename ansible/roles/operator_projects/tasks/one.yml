@@ -45,15 +45,32 @@
         mode: "0755"
       become: "{{ ai_lab_become }}"
 
-    - name: Install the operator scripts of the release (root-owned, not writable by others, executable where the source is)
+    # A project's clone may lack a listed path (another project has no scripts/pr_contract): lstat tells which exist, and only those are
+    # installed. The operator scripts themselves are not optional.
+    - name: Look for each installed path in the clone
+      ansible.builtin.stat:
+        path: "{{ operator_project.source }}/{{ item }}"
+        follow: false
+      register: operator_project_present
+      check_mode: false
+      loop: "{{ operator_project_install_paths }}"
+
+    - name: The clone has operator scripts
+      ansible.builtin.assert:
+        that: operator_project_present.results | selectattr('item', 'equalto', 'scripts/operator') | selectattr('stat.exists') | list | length == 1
+        quiet: true
+        fail_msg: "the clone of this project has no scripts/operator, so there is nothing to install"
+
+    - name: Install the operator scripts and the pr-contract package of the release (root-owned, not writable by others, executable where the source is)
       ansible.builtin.copy:
-        src: "{{ operator_project.source }}/scripts/operator"
-        dest: "{{ operator_project_dir }}/scripts/"
+        src: "{{ operator_project.source }}/{{ item }}"
+        dest: "{{ operator_project_dir }}/{{ item | dirname }}/"
         remote_src: true
         owner: root
         group: root
         mode: "u=rwX,go=rX"
         directory_mode: "0755"
+      loop: "{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}"
       become: "{{ ai_lab_become }}"
 
     # The copy above applies mode and directory_mode to the top-level destination only: a recursive remote copy keeps the modes of the
@@ -61,13 +78,14 @@
     # umask of the clone. X keeps the execute bit where the source has it. follow: false never follows a link out of the tree.
     - name: Set the modes of the whole installation (no group or other write bit, whatever the clone's modes were)
       ansible.builtin.file:
-        path: "{{ operator_project_dir }}/scripts/operator"
+        path: "{{ operator_project_dir }}/{{ item }}"
         state: directory
         recurse: true
         follow: false
         owner: root
         group: root
         mode: "u=rwX,go=rX"
+      loop: "{{ operator_project_present.results | selectattr('stat.exists') | map(attribute='item') | list }}"
       become: "{{ ai_lab_become }}"
 
     - name: Record the release (written last, so a half installation has no marker and the operator check fails)

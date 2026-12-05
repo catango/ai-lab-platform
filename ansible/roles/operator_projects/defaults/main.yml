@@ -3,3 +3,12 @@
 operator_projects:
   - name: "{{ (lookup('ansible.builtin.file', repo_root ~ '/config/project.yaml') | from_yaml).project.name }}"
     source: "{{ repo_root }}"
+
+# The paths of a project's clone that are installed, relative to the clone (one list: the copy, the modes, and the import test of
+# tests/operator/test_operator_imports.py read it). The operator scripts import the pr-contract package from scripts/ next to them
+# (operator_lib/__init__.py puts the installation's scripts/ on sys.path), so it travels with them. A listed path that the clone does not
+# have is skipped (another project has no scripts/pr_contract); scripts/operator is the one a project must have. Each is a directory
+# directly below scripts/.
+operator_project_install_paths:
+  - scripts/operator
+  - scripts/pr_contract

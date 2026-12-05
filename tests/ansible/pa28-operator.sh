@@ -204,6 +204,23 @@ installed_modes_are_safe() {
     fail "$2: an installed file is executable but not 0755"
 }
 
+# installed_library_imports CLONE PROJECT: the installed scripts/pr_contract is the clone's (the operator scripts import it from the installation's
+# scripts/), and the operator user, in an isolated interpreter with only the installed library on the path, imports every module of operator_lib
+# (the real library: it runs no script and makes no network call). The unit test tests/operator/test_operator_imports.py does the same on a
+# temporary tree; this is the installation the playbook made.
+installed_library_imports() {
+  local clone=$1 root="$TOOLS/projects/$2"
+  [[ -d $root/scripts/pr_contract ]] || fail "$2: scripts/pr_contract is not installed beside the operator scripts"
+  diff -r -x __pycache__ "$clone/scripts/pr_contract" "$root/scripts/pr_contract" >/dev/null || fail "$2: the installed scripts/pr_contract differs from the clone's"
+  runuser -u "$AI" -- python3 -I -B -c 'import importlib, pkgutil, sys
+sys.path.insert(0, sys.argv[1])
+import operator_lib
+names = [m.name for m in pkgutil.iter_modules(operator_lib.__path__, "operator_lib.")]
+for name in names:
+    importlib.import_module(name)
+assert len(names) > 20, names' "$root/scripts/operator/lib" || fail "$2: the operator user cannot import the installed operator library"
+}
+
 verify() {
   local target dir tool effective setting
   local append=": >>\"\$1\"" # the inner shell expands $1
@@ -227,6 +244,8 @@ verify() {
   # (CLONE: 002, SECOND: 000), and the executable files of the source are 0755 there.
   installed_modes_are_safe "$CLONE" "$PROJECT"
   installed_modes_are_safe "$SECOND" "$SECOND_NAME"
+  installed_library_imports "$CLONE" "$PROJECT"
+  installed_library_imports "$SECOND" "$SECOND_NAME"
   # Per project: one root-owned installation directory at its tag, one output directory (0700) of the operator user.
   for dir in "$PROJECT" "$SECOND_NAME"; do
     [[ $(stat -c '%U:%G %a' "$TOOLS/projects/$dir") == 'root:root 755' ]] || fail "the installation of $dir is not root-owned"
