@@ -119,7 +119,8 @@ project has it, because the scripts import that package. Each project has its ow
 `/var/lib/ai-lab/operator`, and runs are one at a time.
 
 The operator user starts a script **only** with `operator-run`, which takes the project and a path inside its installation, starts the script in the
-project's output directory with a clean environment, and refuses a second run while one is in progress:
+project's output directory with a clean environment, and refuses a second run while one is in progress. Run it as the operator user, not as the
+operator admin: the run lock belongs to the operator user (mode 0600), so any other account is refused:
 
 ```bash
 operator-run <project> <script> [argument...]
