@@ -39,6 +39,7 @@ Out of scope: ADR-009 (security matrix, Actions hardening, which checks are requ
 | ST-17 | The credentialed code (modes, guards, policy client, phase engine, fake GitHub, tests) is an operator script of this repository, `scripts/operator/e2e`. The template contributes the scenario as data and its own offline test (`template-dev/e2e/`, template-only): the edits, the known violation, the expected messages, and the argument forms of the template's scripts. No template code runs in the process that holds the tokens | What holds credentials stays under the operator contract and this repository's gate; the scenario changes in the same PR as the script it tests; the template's own `forbidden-api` check never sees the merge, ruleset, and tag calls (Q23, open) |
 | ST-18 | The sync step uses a throwaway copy of the template source under the test owner, with two tags of its own, so the run cuts no release tag of the real template | The real template's tags are the approver's and a tag is never moved or deleted (section 4) |
 | ST-19 | Guards in code stop the run from touching production: a supplied login or a token user equal to a production account is refused, only `e2e-` repositories owned by the test owner are ever deleted, and cleanup always runs and is verified | Q22; the run creates and deletes repositories, so a wrong owner must be impossible, not unlikely |
+| ST-20 | The run's API calls are budgeted **per role** against each account's own primary limit (assumed 60 per hour for all three), the owner's calls are trimmed to fit one window with a stated reserve, and S0.6 checks each role's own `remaining` against its own `needed`. No pacing, waiting, or resuming (section 17) | The test owner's limit is 60 per hour and cannot be lifted (Q41); a per-user limit needs a per-role check |
 
 ## 3. What is generated and what stays in the template
 
@@ -284,6 +285,7 @@ Q1 to Q14 are recorded from the approver's review on PR #40 (architecture discus
 | Q30 | Decision of 2026-11-30 (scope of the automation). It includes **provisioning of test data** to the AI lab and the operator machine, **modification of the GitHub accounts**, and **reset to the original state** after the test run. I read the accounts as the three test accounts of Q22 and the modification as repository-level settings (Q36) | Sections 16.4 and 16.6, T-40, T-41, T-44 |
 | Q31 | Decision of 2026-11-30 (fact collection). It includes **scripts executed with admin accounts** on the operator machine and the AI lab, **automated validation of the settings of the GitHub accounts**, and **automated validation of WSL**. Access to the AI lab, the operator machine, and WSL **is provided** by the approver. Where this meets ADR-011 decision 12, OC-1, OC-9, or CR-88, the design keeps the accepted record and asks (Q32 to Q37) | Sections 16.1, 16.2, 16.5 to 16.7, T-39, T-42, T-43, T-45, T-46 |
 | Q40 | Decision of 2026-11-30 (a sanitised record to post). The tooling **generates sanitised test output that the approver can post**: a `record.md` after every run (counts, yes or no, versions, and assertion IDs only), checked by the leak check before it is written. **The approver posts it**; nothing posts automatically, because a post from the credentialed process would need a write credential for this repository (Q22) | Sections 15.3 and 15.8, T-49, the manual procedure (2.8 and 6.6) |
+| Q41 | Decision of 2026-12-06 (the user, in the session that asked for this design; the approver confirms it by reviewing the design PR `design/CR-39-e2e-rate-limit`). The owner test account has a primary API limit of 60 calls per hour that cannot be lifted. The run **fits one window by trimming the owner's calls**: no pacing, no waiting for a reset inside a run, no resumable run. The exact number, the reserves, the per-role S0.6, and the runbook window rule are derived in section 17, and the points that change what the run proves are Q42 to Q47 (proposed, 17.9) | Section 17, ST-20, T-50 to T-55, plan row 20 |
 
 Q21 and Q22 are applied by the design PR `design/CR-39-e2e-automation`, and so are Q29 to Q31 and Q40; Q17 to Q20 by the design PR `design/CR-39-seeded-files`; Q15 and Q16 by the design PR `design/CR-39-tc-amendments`.
 
@@ -330,6 +332,8 @@ Two consequences I derived and the approver may correct: the rule `arm64.md` of 
 | Test instances, the controller, keys, markers, sudoers entries, and the targets file (user-only): the approver provides a test lab, a test operator machine, a test WSL, and a controller; builds them with the current profiles; creates the markers, the test-only keys, and the sudoers entries for the privileged scripts; writes the targets file outside any repository. The steps are in section 6 of [e2e-manual-procedure.md](e2e-manual-procedure.md) | Approver | Before the first machine run, after the targets PR is merged and tagged |
 | Verification items of section 16, recorded in its PRs: that the `restrict,pty` key of LC-11 allows the catalogue's commands; that the lab's token step can be driven through a pseudo-terminal and whether it has a removal; what a `sudoers` entry for one installed script needs; whether a token can read the account's two-factor state; the channel into WSL; whether the report's pseudonymisation covers every identifier of a real instance | Claude Code | Implementation PRs 15 to 19 |
 | The first real machine run and its record (T-48). As Q39 is option A, the approver ticks the CR-57 approver checks from the report | Approver | After implementation PR 18 |
+| The API budget of the run per role (Q41 to Q47, section 17): Q41 is the user's decision. Q42 to Q47 are proposed with recommendations (echoes for some read-backs, S3 without a before state, reads by other accounts, the reserve model, the approver's and the machine's limits, the machine's GraphQL limit). Q47 waits for the machine's `graphql` figures from the first preflight | Approver | By the review of the design PR; Q47 after the first preflight |
+| The first real run's calls per role against the `Needed` column of 17.3 (T-55), and the real durations that the poll schedules of 17.5 assume | Approver | With the first real run (T-36) |
 | **WSL as a second AI lab host** (approver requirement of 2026-11-29): Windows Subsystem for Linux, connected from Claude Code, in addition to the SSH-connected Debian VM. It has its own design, CR-88 (PR 89, draft, not decided); it touches ADR-012, lab setup, and the lab contract LC-1 to LC-16. Not part of this amendment. Sections 15.11 and 16.7 list what the e2e needs from it | Approver | CR-88 decision; the e2e WSL suite after its merge |
 
 ## 15. Automated end-to-end run (Q21, Q22)
@@ -373,6 +377,8 @@ Names used below. **Roles:** `owner` (the test owner: owns every throwaway repos
 | `--facts <run-id>` or `--facts --last` | GET only, read-only client | Re-collects the facts of the run's repositories that still exist (after a crash, before the janitor), or, with `--last`, re-renders the summary from the stored report with no network |
 | `--record <run-id>` or `--record --last` | None. No token is asked for | Renders the post-ready record again from the stored report (15.8, Q40). Writes `record.md` and prints it. `--apply` writes it at the end of every run |
 | `--cleanup <prefix>` | GET, and DELETE with `--apply` | The janitor. Dry run lists what would be deleted. `--apply` deletes after a typed confirmation. The prefix must start with `e2e-` |
+
+**Amended by section 17 (2026-12-06):** the totals line prints the budget per role (planned, poll reserve, resend reserve, needed), and S0.6 checks each role against its own limit.
 
 **The dry-run output** is the exact list of what `--apply` would do, from the same declarative phase table that `--apply` runs (a test makes every call of a fake run appear in the plan, 15.9). One line per item: `would: S2 owner POST /repos/<owner>/<run-repo>-tpl/generate`. It lists, for each phase: the REST calls (role, method, path template), the git operations (`git clone https://github.com/<owner>/<run-repo>.git` as `machine`, `git push` of `init/v0.0.1`, and so on), the template scripts that run with their arguments, the guards that apply, and the assertions. It ends with the totals (calls per role, git operations, scripts, assertions, expected API budget), the permission union each token needs (15.6), and `dry run: nothing was called and nothing was written. Run again with --apply.`
 
@@ -429,6 +435,8 @@ All three are entered at prompts on the operator machine, one run each, and revo
 **Precondition for the approver: GitHub's terms on additional accounts.** Three more free accounts for one person may conflict with the rule of one free account per person (ADR-001 O-7 recorded the same check for the machine account). The approver checked the current terms on 2026-11-30 and found no problem (Q26), so the run is set up as designed. **If the answer had been no,** the run is not set up as designed. The approver chooses: keep the manual run of section 12 (b) as it is (this section then only informs the template's own tests), or ask for a design with fewer accounts or an organisation, which is not designed here. The wrapper and the engine address accounts by role, so a different account set changes the guards (G-4) and the manual procedure, not the phases.
 
 ### 15.7 The phases of the run
+
+**Amended by section 17 (2026-12-06):** the calls of S0 to S11, the evidence of some assertions (echoes and reads by another account), the poll counts, and the rule of S0.6 are those of section 17; where this table differs, section 17 governs. The assertion IDs are the same.
 
 Phases are data: each is a list of steps with an actor, a REST call or git operation or script, and assertions. A failed assertion is recorded, the run continues where later phases do not depend on it (the dependent assertions are `skip`), and S11 always runs. `<run-repo>` is the throwaway project, `<tpl>` the copy. The implementation PR fixes the exact calls; the plan printed by the dry run is the authority.
 
@@ -670,3 +678,165 @@ The report keeps `e2e-report/1` for a GitHub-only run. A run with machine suites
 The suites assume that each test instance is built by the current profile at a release tag, and a test instance is only evidence for the machine type, not for a particular production machine (hardware, network, and the admin's steps differ). Q32, Q33, and Q34 are decided before implementation PR 15; Q37 and CR-88 before PR 19.
 
 **Residual risks** (also in the impact analysis): the controller holds the keys of admin accounts of the test instances and the three test tokens, so its compromise reaches the test instances and the test accounts and nothing else, **provided no production key is on it** (G-13; this rests on the approver's provisioning, which no check on the controller can verify); the marker stops a wrong target entry and does not stop an attacker who is root on a production machine, which is why the controller holds no production key; the privileged scripts run as root on the test instances and are reviewed code at a release tag; R1 leaves logs behind and does not prove that nothing else changed (there is no stronger level, Q35); and a green suite on a test instance says that the contract holds there.
+
+## 17. The API budget of the run, per role (Q41 to Q47)
+
+Added by the design PR `design/CR-39-e2e-rate-limit` (amendment of 2026-12-06). The first real preflights on the operator machine (platform release `v0.11.2`) showed that the test owner account has a primary API limit of **60 calls per hour**, not 5000, and that the user cannot lift it. Both the first token (classic) and the second (fine-grained) reported 60, so the limit belongs to the account, not to the token. The dry run of that release prints 72 owner, 26 approver, 42 machine, and 2 anonymous calls; S0.6 compared the owner's `remaining` with 150 percent of the sum over all roles (210). Two things are wrong: 72 owner calls cannot run in one window of 60, and a per-user limit needs one check per role.
+
+**Decision Q41 (the user, 2026-12-06, in the session that asked for this design; the approver confirms it by reviewing this PR).** The run fits **one window** by **trimming the owner's calls**. No pacing, no waiting for a reset inside a run, and no resumable run (the tokens live only in the process memory, ADR-012 OC-4). The target in the question was about 45 owner calls; this section derives the number.
+
+**What this section amends.** The S0 row of 15.7 (the sentence "the remaining API budget covers the plan with a margin of 50 percent"), the calls of S0 to S11 in 15.7 that 17.4 lists, the "expected API budget" of 15.3, and the poll counts of 15.9. Where this section and 15.3 or 15.7 differ, **this section governs**; the plan that the dry run prints stays the authority for the exact list. The assertion IDs, the guards G-1 to G-9, the permission union per token, and the cleanup rule (G-6, `cleanup: verified yes`) are unchanged. Nothing here is implemented; the implementation is plan row 20.
+
+### 17.1 What GitHub documents, and what it does not
+
+Read on 2026-12-06 from [the REST rate-limit endpoint](https://docs.github.com/en/rest/rate-limit/rate-limit), [rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), and [GraphQL rate limits](https://docs.github.com/en/graphql/overview/rate-limits-and-node-limits-for-the-graphql-api). Quotes are short.
+
+| Fact | Source | Use here |
+|---|---|---|
+| The limit is per user: "Requests authenticated as a user share the user's rate limit across credentials." The standard value is 5,000 per hour | REST rate limits | Each of the three test accounts has its own limit, whatever its token type. The check and the budget are per role |
+| `GET /rate_limit`: "Accessing this endpoint does not count against your REST API rate limit." The other page adds that it "can count against your secondary rate limit" | The two REST pages | S0 reads `/rate_limit` for each role at no cost to the primary limit. Three reads are far below any secondary limit |
+| "The GraphQL API also has a separate primary rate limit": points, "5,000 points per hour per user", a call costs at least 1 point; `/rate_limit` lists `graphql` beside `core` | GraphQL page, REST pages | The machine's GraphQL calls do not count against `core`. They have their own check (17.6) |
+| A primary-limit refusal is a 403 or 429 for REST, and still a 200 for GraphQL. No exemption for writes | Both | The policy client already stops on 403 with no budget or on 429 (`RateLimited`). A GraphQL refusal arrives as an error body, which the engine must also treat as a stop (17.8) |
+| `x-ratelimit-remaining`, `-reset`, `-resource` on every response | REST pages | The client already records the remaining value per role from the headers (no extra call). 17.5 uses it for the cleanup reserve |
+| **Not documented on these pages:** when a window starts, whether the git protocol over https counts against the REST limit, whether a 304 counts | None | The design assumes the worst: a window is the one that `reset` names, git operations are not REST calls and are not counted (unverified, "Not verified here"), and nothing relies on conditional requests |
+
+### 17.2 The count today
+
+From the phase table (`e2e_phases.py`; the dry run prints the same totals). The `blob` step counts once although the pinned commit holds no file that is not text (1972 files, 0 not text, checked on the commit of `e2e-pins.toml`); the real number of `S1.blob` calls is one per non-text file.
+
+| Role | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| owner | 3 | 13 | 7 | 27 | 5 | 5 | | | | 5 | | 7 | **72** |
+| approver | 2 | | | | 4 | | 6 | | 7 | 5 | | 2 | **26** |
+| machine | 2 | | | | 4 | 2 | 7 | 6 | 14 | 4 | 1 | 2 | **42** |
+| anonymous | 2 | | | | | | | | | | | | 2 |
+
+The session that asked for this design split the owner's S1 and S2 as 12 and 8; the total of both phases (20) and the total of 72 agree. 18 of the owner's 27 S3 calls are the read-backs: a GET of the repository and of eight settings resources, before and after the writes. Seven of the machine's calls (S6 once, S8 five times, S9 once) are GraphQL and belong to the `graphql` resource, so the machine has 35 `core` calls today.
+
+### 17.3 The budget after the change
+
+The table has the columns that the dry run prints and the implementation tests. Reserves are defined in 17.5. `needed` is what S0.6 compares with `remaining` (17.6). The **limit assumed** is 60 for every role, because the limits of the approver and the machine account are not known (the script has read only the owner's).
+
+| Role | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 | S10 | S11 | **Planned** | Poll reserve | Resend reserve | **Needed** | One preflight | Total | Limit assumed | Spare |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| owner | 1 | 8 | 2 | 18 | 2 | 4 | | | | 4 | | 4 | **43** | 0 | 8 | **51** | 1 | 52 | 60 | 8 |
+| approver | 3 | | 4 | | 4 | | 6 | | 7 | 5 | | 3 | **32** | 10 | 7 | **49** | 3 | 52 | 60 | 8 |
+| machine, `core` | 2 | 1 | | | 4 | 2 | 6 | 6 | 8 | 3 | 1 | 4 | **37** | 4 | 10 | **51** | 2 | 53 | 60 | 7 |
+| machine, `graphql` points | | | | | | | 1 | | 90 | 1 | | | **92** | 0 | 0 | **92** | 0 | 92 | 5000 | |
+
+- **Owner.** 43 planned calls (29 fewer than 72), plus one per non-text file of the copy (none at the current pin; the dry run counts them from the clone). `GET /rate_limit` is not counted, so the owner's S0 is one call, `GET /user`. Needed 51: the owner may repeat the preflight and still have 8 calls of spare at limit 60.
+- **Approver.** 32 planned, 6 more than today: it takes the reads that need no owner right (17.4). Needed 49.
+- **Machine.** 37 planned `core` calls: the 42 of today minus the 7 GraphQL calls (they move to their own line), plus the three reads taken from the owner (C-3, C-17), minus one comment read (C-15). Needed 51 on `core`. The GraphQL points are my reading of GitHub's formula (the sum over connections of the parent nodes, divided by 100, rounded up, at least 1): the template's thread query costs 26 points (1 + 50 + 2500 requests), the engine's own thread query 11, a mutation or a node query 1, which gives 92 points for the seven queries as the table counts them (the template script that replies to a thread may send two documents, not one). The implementation computes the cost of each document and the dry run prints it; if my reading is wrong the line changes and the rule does not.
+- **The test (T-50).** For each role, `Needed + one preflight + a floor of 5 calls` is at most the limit assumed. A change to the table or the poll caps that breaks this fails the gate, so the budget cannot drift upward unnoticed.
+- **Margin.** The old rule was 150 percent of the plan. For the owner that would be 65 calls against a limit of 60, so it would refuse for ever. The margin is now an explicit reserve (17.5): 19 percent of the planned calls for the owner, 53 percent for the approver, 38 percent for the machine.
+
+### 17.4 The call decisions, and the assertion each served
+
+`Kept by` says where the assertion's evidence comes from now. **No assertion ID is dropped.** Evidence that is weaker than a read-back is marked **weaker** and listed in 17.9.
+
+| # | Was | Decision | Serves | Kept by |
+|---|---|---|---|---|
+| C-1 | S0 `owner GET /rate_limit` | Stays and is no longer counted. The approver and the machine each read their own | S0.6 | 17.6 |
+| C-2 | S0 `owner GET /user/repos` | **Moved** to `approver GET /users/<owner>/repos?per_page=100` | S0.7, G-8 | The run repositories are public (S1.1, S2.1), so the public list of the owner holds every `e2e-` repository. A full page of 100 fails closed |
+| C-3 | S1 `owner GET` of the copy | **Moved** to `machine GET /repos/<owner>/<tpl>` | S1.1, S1.6 (the topic) | The same read, made by an account that is not the owner (the copy is public) |
+| C-4 | S1 `owner GET .../commits` | Dropped | S1.3 (one commit) | **Weaker.** The commit's echo has `parents: []` and the echo of the forced ref update carries the commit's id, so the branch holds exactly that root commit |
+| C-5 | S1 `owner GET .../git/trees/<ref>` | Dropped | S1.2 (tree equals pin plus edits) | The tree's id in the echo of `POST .../git/trees` equals the tree id that the engine computes locally with `git` from the same files (a git tree id is a hash of its content, modes included), and S2.3 compares the generated project's tree with it. On a mismatch one diagnostic recursive read runs and the reserve pays for it |
+| C-6 | S1 `owner GET .../git/ref/tags/<tag>` | Dropped | S1.5 | **Weaker.** The echo of `POST .../git/refs` carries the commit's id. S9.7 reads the second tag by an anonymous `git ls-remote`, which is an independent read |
+| C-7 | S1 `S1.blob` counted once | Counted exactly: one per non-text file | S1.2 | The dry run counts them from the clone and adds them to the owner's S1 |
+| C-8 | S2 `owner GET .../commits` three times | **Moved** to `approver GET .../commits?per_page=2`, with a cap (17.5) | S2.1, S2.2, S2.3 | A poll that answers 200 shows that the repository is readable by a non-collaborator (S2.1, stronger than before). One commit in the list is S2.2. The commit's `commit.tree.sha` is compared with the expected tree id (S2.3) |
+| C-9 | S2 `owner GET` of the project and of its tree | The repository read **moved** to `approver GET /repos/<owner>/<run-repo>` (one call, in the approver's S2); the tree read dropped | S2.1, S2.4 (the topic), S2.3 | See C-8 for S2.3. The topic is read back by the approver |
+| C-10 | S3 nine `owner GET` reads **before** the writes | **Dropped** | None of S3.1 and S3.2 | S3.1 and S3.2 need only the state after. The engine writes every managed group unconditionally (the repository `PATCH` and the eight `PUT`s) instead of writing the groups that differ. **Weaker coverage** (17.9, Q43) |
+| C-11 | S3 nine `owner GET` reads **after** the writes | Stay | S3.1, S3.2 | Unchanged. These are the settings and security reads that need the owner's rights |
+| C-12 | S4 `owner GET .../invitations` | Dropped | S4.2 (pending until accepted) | The `PUT` answers 201 with the invitation, and each invitee's own list (S4.1, already planned) shows it before the accept and not after |
+| C-13 | S4 two `owner GET .../collaborators/<login>/permission` | Dropped | S4.4 (permission is write) | The invitee's own `GET /repos/<owner>/<run-repo>` (S4.5, already planned) carries `permissions`: `push` true, `maintain` and `admin` false is the write role. The invitation's echo says `write` as well. **Weaker:** a role is derived from flags, not named by the endpoint |
+| C-14 | S5 `owner GET .../rulesets` (the list) | Dropped | S5.3, S5.4 | The names come from the printed JSON (S5.3) and the two `201` answers (S5.4). The two `GET .../rulesets/<id>` stay for S5.5, with the ids from the echoes |
+| C-15 | S8 two `machine GET .../pulls/comments/<id>` | One call, for the approver's comment | A fact only (REST `updated_at` after the edits) | No assertion. The machine's own comment, which nobody edits, was the control; its `updated_at` is no longer recorded |
+| C-16 | S9 `owner GET .../git/ref/tags/<tag>` | Dropped | The design's "read back" of S9 | The echo of the tag's `POST`. S9.7 stays |
+| C-17 | S11 two `owner GET` of the repositories (expected 404) | **Moved** to `machine GET .../<run-repo>` and `.../<tpl>` | S11.1 | A 404 for an account that could read the public repository before is stronger evidence of removal than the owner's own 404 |
+| C-18 | S11 `owner GET /user/repos` | **Moved** to `approver GET /users/<owner>/repos?per_page=100` | S11.2 | As C-2 |
+| C-19 | S11 two `owner GET .../topics` and two `DELETE` | Stay | G-6 | Unchanged: the topic is read before every deletion, as the janitor does too. G-6 is not weakened |
+| C-20 | S11 `approver` and `machine` invitations and repositories | Stay | S11.3, S11.4 | Unchanged |
+| C-21 | Every other call of S1 to S10 | Stay | | The writes, the PR calls, and the template scripts' calls are what the run exists to do |
+
+Counts after the change: owner 72 to 43; approver 26 to 32; machine 37 on `core` plus 7 GraphQL calls (42 before, all counted together); anonymous 2 (unchanged: they count against the limit of the originating address, which 17.9 names).
+
+**Policy table (15.6, `e2e_table.py`).** New rows, all with the tag `meta`: `approver GET /users/{owner}/repos`, `approver GET /rate_limit`, `machine GET /rate_limit`, `approver GET /repos/{owner}/{run}/commits`, `machine GET /repos/{owner}/{tpl}`. The rows that the phases no longer use but `--facts` and `--cleanup` still do stay, so the owner's modes keep working. **The permission union per token does not grow** (no new tag, and the owner keeps every tag it has): a test compares the union before and after, and the runbook's token table does not change.
+
+### 17.5 Polling, resends, and the reserve for cleanup
+
+A poll that runs `polls = 120` rounds at 5 seconds (the current constants of `e2e_cli.py`) can spend 120 calls on one site, so the planned counts mean nothing without a cap. The rules:
+
+| Rule | Text |
+|---|---|
+| **RL-1 cap** | Each poll site has `planned` rounds and `cap = planned + 2`. At the cap the site fails with `not ready within <n> polls` (the existing failure), the dependent assertions are `skip`, and S11 runs. The cap is data in the phase table, and the dry run prints both numbers |
+| **RL-2 schedule** | The interval grows between rounds, so a few rounds cover a long wait. The first poll is made after the first delay. Proposed, to be measured on the first real run: S2 (approver) 2, 4, 8, 16, 32 s; the invitation lists of S4 (approver and machine) 2, 4, 8, 16 s; the check polls of S6, S8, S9 (approver) 30, 60, 90, 120, 180 s (8 minutes in all); S7 (machine, per head, 2 planned, 3 cap) 40, 80, 160 s. Changing a delay needs no design change; raising a cap does, because it moves the budget |
+| **RL-3 resend** | A `GET` that fails with a transport error or answers 502, 503, or 504 is sent once more after 2 seconds. A write and a GraphQL call are never resent, because their effect is unknown. A 403 with no budget or a 429 is never resent: it stops the run |
+| **RL-4 poll and resend reserve** | `Poll reserve` is 2 per poll site of the role. `Resend reserve` is 1 per phase in which the role makes calls (the one resend of RL-3). The table in 17.3 holds both |
+| **RL-5 cleanup reserve** | Before each phase other than S11 the engine compares the last `x-ratelimit-remaining` it saw for the owner with the owner's calls of S11 (4) plus the phase's own planned calls. If it is lower, the phases stop as on a 429: the run fails with `result=fail`, S11 runs, and cleanup is still verified. Nothing waits. This makes S11 safe when something used more calls than planned; without it a run could end with the owner at zero and a repository left behind |
+
+### 17.6 S0.6 per role
+
+S0.6 stays one assertion with one fact line per role.
+
+1. For each role `GET /rate_limit` is made with that role's own token. It does not count against the primary limit (17.1). The facts record, per role: `role`, `limit`, `remaining`, `needed`, `reset` (the Unix time of the response) for `core`, and for the machine also the same five for `graphql` (in points).
+2. `needed` is the `Needed` column of 17.3 for that role (the planned calls, the poll reserve, and the resend reserve, plus one per non-text file for the owner), computed by the plan printer from the same phase table. It counts the whole plan, S0's own calls included, so it is conservative by at most three calls.
+3. S0.6 passes only if `remaining >= needed` for every role and resource.
+4. **The 50 percent rule** becomes the reserve of RL-4. The multiplier of 1.5 is gone; the margin is the reserve plus the preflight allowance of the test in 17.3.
+5. **Below the budget:** a role whose `limit` is lower than its `needed` is refused with `limit below the budget: waiting does not help` and the role's name. Nothing is called afterwards.
+6. **Short on `remaining`:** a role whose `limit` is at least `needed` but whose `remaining` is lower is refused with `wait for the reset` and the role's `reset` time. With several roles short, the latest `reset` is the time to wait for.
+7. **No judgement possible:** a missing, non-integer, or zero `limit` or `remaining` is refused as such. It is not read as "no limit".
+8. **A limit above 5000** is not an error and has no special rule: the check is `remaining >= needed`. GitHub documents 5,000 per hour for a user and a higher figure for some app tokens (17.1), so the number is only printed.
+9. The check stays in S0 and is made before any write, in both `--preflight` and `--apply`. In `--apply` it repeats, with the then current `remaining`, so a preflight made in the same hour is already counted.
+
+### 17.7 The window rule for the runbook
+
+The runbook (`docs/operations/e2e.md` 3.3, 3.4, 3.5 and 6.4) will say the following. The window is the one that `reset` names; nothing assumes that it starts with the first call, because GitHub does not say.
+
+- The **dry run** uses no call and may be repeated at will.
+- A **preflight** spends owner 1, approver 3, and machine 2 calls (the three `/rate_limit` reads are free). At limit 60 the design keeps room for one preflight, and, by the table, for up to three in one window before the approver would be short.
+- Run the preflight. **Start `--apply` only when S0.6 passed in it**, that is when every role's printed `remaining` is at least its `needed`. `--apply` repeats S0 and S0.6 and refuses, changing nothing, otherwise, so a wrong guess costs a few calls and no state.
+- If a role is short, **wait until its printed `reset` time**, then run the preflight again or go straight to `--apply`. Do not try `--apply` in a loop.
+- **One run per window.** A complete run leaves the owner about 17 calls (60 minus 43). Another run in the same window is refused by S0.6, so the next run starts after the reset.
+- `--facts <run-id>`, `--cleanup`, and a failed run's recovery draw from the same window. The owner's reserve of 8 covers a janitor listing and two leftover repositories (1 + 2 x 2 calls).
+- A **run that stops on a limit** (RL-5 or a 429) has run S11; the runbook's section 6.4 then says: check `cleanup: verified yes`, wait for the reset, and start again from the preflight.
+- The **limit of an account** below `needed` is a fact about the account: waiting does not help, and the account is checked in the browser. This sentence of 6.4 stays.
+
+### 17.8 What the implementation changes
+
+Plan row 20 (one PR, `impl/CR-39-e2e-budget`). It changes only these files, and the design files, ADRs, and the template stay as they are (PC-5).
+
+| File | Change |
+|---|---|
+| `scripts/operator/lib/operator_lib/e2e_phases.py` | The calls of 17.4 (moved, dropped, and the new `S0.rate` per role), the poll sites with `planned` and `cap`, the resend and reserve data |
+| `scripts/operator/lib/operator_lib/e2e_table.py` | The five new rows of 17.4; the permission tags unchanged |
+| `scripts/operator/lib/operator_lib/e2e_plan.py` | Totals per role with the poll reserve, the resend reserve, `needed`, and the GraphQL points; the owner's blob count from the clone; the line `S0 needs` replaced by the per-role lines; `api_budget` per role |
+| `scripts/operator/lib/operator_lib/e2e_preflight.py` | S0.6 per role and resource (17.6), the `/rate_limit` reads for all three tokens, the facts, the refusal texts |
+| `scripts/operator/lib/operator_lib/e2e_engine.py`, `e2e_engine_pr.py` | The evidence of 17.4 (echoes, the local tree id, the approver's and the machine's reads), the unconditional writes of S3, the poll sites with caps and schedules, the cleanup reserve RL-5, a GraphQL error body as a stop |
+| `scripts/operator/lib/operator_lib/e2e_policy.py` | The resend of RL-3 and the per-role remaining and resource from the headers |
+| `scripts/operator/lib/operator_lib/e2e_cli.py` | `POLLS` and `INTERVAL` replaced by the per-site data |
+| `scripts/operator/lib/operator_lib/e2e_template.py` | A function that counts the non-text files and one that computes the expected tree id |
+| `scripts/operator/lib/operator_lib/e2e_report.py` | The calls per role against `needed` as counts in `tool` (additive; if the closed schema needs a version change the PR says so) |
+| `docs/operations/e2e.md` | 3.2 (the totals to read), 3.3, 3.4, 3.5 (the S0.6 row), 6.4 (17.7), and section 7 (what only a real run confirms) |
+| `tests/operator/fake_e2e_github.py`, `tests/operator/e2e_run.py` | A limit and a counter per account, `/rate_limit` per token with `core` and `graphql`, no count for `/rate_limit`, an exhausted account |
+| `tests/operator/test_e2e_plan.py`, `test_e2e_phases.py`, `test_e2e_guards.py`, `test_e2e_engine.py`, `test_e2e_policy.py`, `test_e2e_runbook.py`, `test_e2e_cli.py` | T-50 to T-54 (the acceptance criteria) |
+
+Not changed: `config/project.yaml`, `scripts/operator/e2e-pins.toml`, the token table of the runbook, the template, and the guards. Section 16's GitHub validation (16.6, plan rows 15 to 19) reads the owner's repositories after S3, S5, S9, and S11; it is not implemented, and **any later phase or mode that calls GitHub must add its calls to this table and stay inside the test of 17.3**.
+
+### 17.9 Points for the approver
+
+No assertion is dropped. The table lists what changes in **what the run proves**. Each row is a proposed decision with my recommendation; the approver decides by the review of this PR.
+
+| # | Point | Effect on what the e2e proves | Recommendation |
+|---|---|---|---|
+| Q42 | **Echoes replace some read-backs:** S1.3 (one commit), S1.5 (the tag), S4.2, S4.4, S5.3 and S5.4, and the "read back" of the second tag in S9 | The run no longer shows that a later, separate read returns what the write echoed. A write that is echoed but not persisted would be missed for these. S1.2 and S2.3 compare tree ids, S9.7 reads the tag anonymously, and the repository reads of S1 and S2 are independent, so the main contents are still read back. S4.4 maps flags to a role | Adopt. Each echo is the server's own answer to the write; the cost of a read-back for each is an owner call |
+| Q43 | **S3 writes every group and has no "before" state** | S3.1 and S3.2 are unchanged. The run no longer exercises the diff of `github-setup`'s library against a real earlier state, which only a "skip if already as wanted" bug could show; that path stays tested offline. The recorded count of "applied" keys becomes "writes accepted" | Adopt. A generated repository has the defaults, so every group differs anyway |
+| Q44 | **Reads by other accounts** (C-2, C-3, C-8, C-9, C-17, C-18): the leftover list and the removal checks use the public view of the owner's repositories | A private leftover repository would be missed by S0.7 and S11.2. Run repositories are public by construction (S1.1 and S2.1 assert it). A removal seen as 404 by a non-owner is stronger evidence than the owner's 404 | Adopt. The janitor still lists with the owner's own token, which sees private repositories |
+| Q45 | **The reserve model** (RL-1 to RL-5): caps, resend, and the cleanup stop | A slow wait ends in `not ready within <n> polls` instead of waiting 10 minutes at 5 seconds; a check that takes more than 8 minutes fails the run. The cleanup stop makes a run on a nearly empty window end early and honestly (`result=fail`, cleanup verified). Delays and caps are my proposals (17.5); real durations are not known | Adopt. Revisit the delays after the first real run; they are data |
+| Q46 | **The approver and the machine take more calls** (approver 26 to 32; the machine's `core` 35 to 37 once the GraphQL calls are counted apart) and the budget assumes a limit of 60 for each | If their limits are lower than 60 the run is refused at S0.6 for that role with the figures; if they are 5000 nothing changes. The script has read only the owner's limit. The preflight now shows all three | Adopt. Nothing is assumed beyond what S0.6 reads |
+| Q47 | **GraphQL has its own limit** and the machine's seven queries cost about 92 points by my reading of the formula | The thread query of the template costs 26 points each and runs three times. If the machine account's `graphql` limit were 60 as well, the plan could not fit, and no trim of this section would help; only smaller `first:` values in the template's pinned query would. S0.6 reports it with the figures. Not decided here: the account's `graphql` limit is not known | Decide after the first preflight shows the machine's `graphql` line |
+
+**Options not taken, which would reduce the owner's calls further, and what each would cost in proof:** drop the five Actions read-backs of S3 and rely on the `204` of each `PUT` (5 fewer; S3.1 would no longer prove that the settings read back); take `is_template` at creation and drop its `PATCH` (1 fewer; the parameter has not been exercised on the real service); drop the topic reads of S11 for the run's own repositories and use the topic that the run's own `PUT` echoed (2 fewer; this weakens G-6, which the brief rules out); read the two rulesets by another account (2 fewer; the fields a non-admin sees may differ, and S5.5 compares fields).
+
+**No ADR changes.** ADR-008 decision 12 (b) and the rows of ADR-011 and ADR-012 are not touched; the run's guards, the operator contract, and OC-4 hold (a resend and a poll cap add no token path). The approver may want the "Amended by" row of ADR-008 to name this amendment; that is an ADR edit and not made here.
+
+**Not verified here** (user-only or needs the real service): that GitHub honours these counts on the real owner account; the limits of the approver and machine accounts, `core` and `graphql`; that the git operations over https and the anonymous `git ls-remote` do not count against a REST limit; that `GET /users/<owner>/repos` lists exactly what the run needs; the real durations that the poll schedules assume; the point cost of the template's GraphQL documents; and that the `permissions` flags of a repository read identify the write role. The first real run compares its calls per role with the `Needed` column (T-55).
