@@ -1,5 +1,9 @@
+import os
 import pathlib
+import re
 import unittest
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import helpers  # noqa: F401
 from operator_lib import e2e_phases as phases
@@ -60,12 +64,97 @@ class Plan(unittest.TestCase):
         for line in self.lines:
             if "/repos/" in line:
                 self.assertRegex(line, r"/repos/<owner>/(<run-repo>|<tpl>)")
-        self.assertNotIn("://", self.text)
+        # the only addresses are the new-token links of the classic tokens (class Links)
+        self.assertEqual([line for line in self.lines if "://" in line], [line for line in plan.link_lines() if "://" in line])
         self.assertNotIn("ai-lab-" + "infrastructure", self.text)
 
     def test_a_scenario_that_is_not_valid_is_refused(self):
         with self.assertRaises(sc.ScenarioError):
             plan.render({"schema_version": 1})
+
+
+class Links(unittest.TestCase):
+    """The new-token links of the dry run: one per classic token, the scopes of the printed union, and nothing else in the address."""
+
+    PRINTED = re.compile(r"^  (TE-[OAM]) (\w+) \(classic[^)]*\): (.+)$")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scenario = sc.load(FIXTURE)
+        cls.lines = plan.plan_lines(cls.scenario)
+
+    def block(self, heading):
+        start = next(i for i, line in enumerate(self.lines) if line.startswith(heading))
+        end = next(i for i in range(start + 1, len(self.lines)) if not self.lines[i].startswith("  "))
+        return self.lines[start + 1:end]
+
+    def printed_union(self):
+        """{token label: scope list} as the permission block of the output prints it (not from the code that builds it)."""
+        union = {}
+        for line in self.block("permissions per token"):
+            found = self.PRINTED.match(line)
+            if found:
+                union[found.group(1)] = found.group(3).split(", ")
+        return union
+
+    def links(self):
+        links = {}
+        for line in self.block("token links"):
+            found = self.PRINTED.match(line)
+            if found:
+                links[found.group(1)] = found.group(3)
+        return links
+
+    def scope_differences(self):
+        """The labels whose link's `scopes` parameter differs from the union printed above it (both read from the lines)."""
+        union, links = self.printed_union(), self.links()
+        self.assertEqual(sorted(union), ["TE-A", "TE-M", "TE-O"])
+        self.assertEqual(sorted(links), sorted(union))
+        return [label for label, link in links.items()
+                if parse_qs(urlsplit(link).query, strict_parsing=True)["scopes"] != [",".join(union[label])]]
+
+    def test_a_link_is_printed_for_te_a_te_m_and_the_classic_te_o_with_the_scopes_of_the_printed_union(self):
+        self.assertEqual(self.scope_differences(), [])
+        self.assertEqual(self.printed_union()["TE-A"], ["public_repo"])   # the union is read, not empty
+
+    def test_mutation_check_the_comparison_fails_for_a_link_that_has_its_own_list(self):
+        """A link built from a second list (here `repo` for everyone) is caught by the same comparison, so the test above can fail."""
+        with mock.patch.object(plan, "token_link", lambda role, scopes: f"{plan.CLASSIC_TOKEN_PAGE}?scopes=repo&description=e2e-{plan.TOKENS[role]}"):
+            self.lines = plan.plan_lines(self.scenario)
+        self.assertEqual(sorted(self.scope_differences()), ["TE-A", "TE-M", "TE-O"])
+
+    def test_a_link_holds_only_the_fixed_host_the_scopes_and_the_description(self):
+        for label, link in self.links().items():
+            parts = urlsplit(link)
+            self.assertEqual((parts.scheme, parts.netloc, parts.path, parts.fragment, parts.username, parts.port), ("https", "github.com", "/settings/tokens/new", "", None, None))
+            query = parse_qs(parts.query, strict_parsing=True)
+            self.assertEqual(sorted(query), ["description", "scopes"])
+            self.assertEqual(query["description"], [f"e2e-{label}"])
+            self.assertRegex(query["scopes"][0], r"^[a-z_]+(,[a-z_]+)*$")
+
+    def test_no_fine_grained_link_is_printed(self):
+        text = "\n".join(self.block("token links"))
+        self.assertNotIn("personal-access-tokens", text)
+        self.assertEqual(len(self.links()), 3)
+
+    def test_the_permission_lines_are_unchanged_and_the_links_follow_them_before_the_closing_line(self):
+        permissions = plan.permission_lines()
+        start = self.lines.index(permissions[0])
+        self.assertEqual(self.lines[start:start + len(permissions)], permissions)
+        self.assertEqual(self.lines[start + len(permissions)], plan.link_lines()[0])
+        self.assertEqual(self.lines[-1], plan.CLOSING)
+        self.assertEqual(self.lines[start + len(permissions):-1], plan.link_lines())
+
+    def test_two_dry_runs_print_the_same_links_whatever_the_environment(self):
+        first = plan.render(self.scenario)
+        with mock.patch.dict(os.environ, {"GITHUB_USER": "someone-else", "USER": "someone-else", "HOME": "/nonexistent"}):
+            second = plan.render(sc.load(FIXTURE))
+        self.assertEqual(first, second)
+        self.assertEqual(plan.link_lines(), plan.link_lines())
+
+    def test_the_links_do_not_change_the_totals_or_the_budget(self):
+        self.assertIn("assertions: 65", "\n".join(self.lines))
+        self.assertGreater(plan.api_budget(), plan.totals()["budget"])
 
 
 if __name__ == "__main__":
