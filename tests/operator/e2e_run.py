@@ -8,6 +8,7 @@ import e2e_helpers as h
 from operator_lib import e2e_engine, e2e_report
 from operator_lib import e2e_phases
 from operator_lib import e2e_scenario as scenario_lib
+from operator_lib import e2e_template as template_lib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCENARIO = pathlib.Path(__file__).parent / "fixtures" / "e2e" / "scenario.toml"
@@ -31,12 +32,13 @@ class Run:
         return {p["id"]: p["result"] for p in self.report["phases"]}
 
 
-def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None, polls=3, setup=None, read_only=False, cleanup_twice=False, scenario_edit=None, **world_args):
+def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None, setup=None, read_only=False, cleanup_twice=False, scenario_edit=None,
+               sleeps=None, **world_args):
     """Run S0 to S11 and return a Run. `setup(world)` may prepare the fake before the run (leftover repositories, say)."""
     with h.World(behaviour, **world_args) as world:
         if setup:
             setup(world)
-        client = world.client(read_only=read_only)
+        client = world.client(read_only=read_only, sleep=(sleeps.append if sleeps is not None else (lambda seconds: None)))
         scenario = scenario_lib.load(SCENARIO)
         if scenario_edit:
             scenario_edit(scenario)  # after validation: what the engine does with a value that the validator would let through
@@ -44,7 +46,8 @@ def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None,
         ids = h.identities()
         config = e2e_engine.Config(scenario=scenario, production=world.prod, typed=world.typed, retyped_owner=world.typed["owner"], run_id=h.RUN_ID,
                                    template_files=lambda: ex.template_files(world.prod), template_commit=TEMPLATE_COMMIT, executors=executors,
-                                   desired_state_path=str(DESIRED), polls=polls)
+                                   desired_state_path=str(DESIRED), sleep=(sleeps.append if sleeps is not None else (lambda seconds: None)),
+                                   non_text=template_lib.non_text_files(ex.template_files(world.prod)))
         recorder = e2e_report.Recorder(ids, h.RUN_ID)
         engine = e2e_engine.Engine(config, client, recorder, ids)
         report = engine.run()

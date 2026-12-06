@@ -28,7 +28,7 @@ _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 TOP = ("schema", "run", "tool", "actors", "phases", "facts")
 RUN_KEYS = ("id", "start", "end", "duration_s", "mode", "result", "exit_code")
 TOOL_KEYS = ("platform_tag", "platform_commit", "template_commit", "python", "git", "os", "arch", "template_tags", "calls_by_role",
-             "calls_by_outcome", "rate_limit_start", "rate_limit_end")
+             "calls_by_outcome", "calls_vs_needed", "rate_limit_start", "rate_limit_end")
 ACTOR_KEYS = ("pseudonym", "token_type", "scopes")
 
 

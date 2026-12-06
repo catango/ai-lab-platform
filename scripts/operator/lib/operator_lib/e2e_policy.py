@@ -7,6 +7,7 @@ redirect, a timeout, a size cap, the token in one header). `read_only` makes the
 per-role clients and never printed. The git host `github.com` is checked here (`git_remote`) and used by the git operations of row 12.
 """
 import re
+import time
 import urllib.parse
 from dataclasses import dataclass
 
@@ -21,6 +22,8 @@ ALLOWED_HOSTS = ("api.github.com", "github.com")
 API_HOST = "api.github.com"
 GIT_HOST = "github.com"
 TOPIC = "e2e-throwaway"
+RESEND_DELAY = 2                    # RL-3: seconds before the one resend of a GET
+RESEND_STATUS = (502, 503, 504)     # RL-3: the answers that are resent, with a transport error
 RUN_ID = re.compile(r"e2e-[a-z0-9]{8}")
 RUN_NAME = re.compile(r"e2e-[a-z0-9]{8}(?:-tpl)?")
 _SEG = r"(?![.]{1,2}(?:/|$))[A-Za-z0-9._-]+"
@@ -104,16 +107,29 @@ def _compile(rule, scope):
     return re.compile(_BRACE.sub(one, re.escape(rule.template).replace(r"\{", "{").replace(r"\}", "}")))
 
 
+def _transport(error):
+    """True for the ApiError of a dropped connection (`HttpClient.exchange` words it `network error (...)`), not for a redirect or a bad body."""
+    return str(error).startswith("network error")
+
+
+def _graphql_limited(reply):
+    """GitHub answers a GraphQL call over its limit with 200 and an `errors` body of type RATE_LIMITED (the status does not say it)."""
+    errors = reply.body.get("errors") if isinstance(reply.body, dict) else None
+    return isinstance(errors, list) and any(isinstance(e, dict) and (e.get("type") == "RATE_LIMITED" or "rate_limit" in str(e.get("code", "")).lower())
+                                             for e in errors)
+
+
 def status_class(status):
     return f"{status // 100}xx"
 
 
 class PolicyClient:
-    def __init__(self, scope, tokens, *, production_logins=(), read_only=False, opener=None, base=github.BASE, rules=table.RULES):
+    def __init__(self, scope, tokens, *, production_logins=(), read_only=False, opener=None, base=github.BASE, rules=table.RULES, sleep=time.sleep):
         parsed = urllib.parse.urlsplit(base)
         if parsed.scheme != "https" or parsed.hostname not in (API_HOST,) or parsed.port is not None or parsed.path not in ("", "/"):
             raise PolicyViolation("G-7", "the API base must be https on the GitHub API host")
         self.scope = scope
+        self.sleep = sleep    # the wait of RL-3; tests pass a recorder and never wait
         self.read_only = bool(read_only)
         self._production = frozenset(login.lower() for login in production_logins)
         self._rules = tuple((rule, _compile(rule, scope)) for rule in rules)
@@ -125,7 +141,7 @@ class PolicyClient:
                 continue
             self._clients[role] = github.make_client(token, read_only=self.read_only, opener=opener)
         self.calls = []
-        self.rate = {}
+        self.rate = {}        # role -> (remaining, reset) of the primary `core` limit, from the headers of the last response
         self._topics_ok = set()
 
     def __repr__(self):
@@ -179,13 +195,48 @@ class PolicyClient:
             self._check_graphql(body)
         if method == "DELETE":
             self._check_delete(role, groups)
-        reply = self._clients[role].exchange(method, path, body)
-        self.calls.append(CallRecord(role, method, rule.template, reply.status))
+        reply = self._send(role, method, rule.template, path, body)
+        if role == "owner" and method == "GET" and rule.template.endswith("/topics") and reply.status == 200 and isinstance(reply.body, dict) \
+                and TOPIC in (reply.body.get("names") or []):
+            self._topics_ok.add((groups.get("owner"), groups.get("run") or groups.get("tpl")))   # the read that G-6 asks for, made by the caller
         remaining = reply.headers.get("x-ratelimit-remaining")
         if remaining is not None and remaining.isdigit():
-            self.rate[role] = (int(remaining), reply.headers.get("x-ratelimit-reset", ""))
+            seen = (int(remaining), reply.headers.get("x-ratelimit-reset", ""))
+            resource = reply.headers.get("x-ratelimit-resource", "core")
+            if resource != "graphql":   # a GraphQL answer carries the points left, which is not the `core` budget of the role
+                self.rate[role] = seen
         if reply.status == 429 or (reply.status == 403 and (remaining == "0" or "retry-after" in reply.headers)):
             raise RateLimited("rate limited")
+        if rule.template == "/graphql" and _graphql_limited(reply):
+            raise RateLimited("rate limited (GraphQL error body)")
+        return reply
+
+    def _send(self, role, method, template, path, body):
+        """One exchange, and the one resend of RL-3: only a GET (never a write, never GraphQL), once, after RESEND_DELAY seconds, after a transport
+        error or an answer of RESEND_STATUS. A 403 with no budget and a 429 are not in the list: they come back and stop the run. Every attempt is
+        a call of the account and is recorded, the first one too: an answer with its status, a transport error with status 0 (GitHub may have
+        counted a request that never came back; `Engine.remaining` leaves status 0 out of what it subtracts)."""
+        resend = method == "GET" and template != "/graphql"
+        try:
+            reply = self._once(role, method, template, path, body)
+        except ApiError as error:
+            if not (resend and _transport(error)):
+                raise
+            self.sleep(RESEND_DELAY)
+            return self._once(role, method, template, path, body)
+        if resend and reply.status in RESEND_STATUS:
+            self.sleep(RESEND_DELAY)
+            reply = self._once(role, method, template, path, body)
+        return reply
+
+    def _once(self, role, method, template, path, body):
+        try:
+            reply = self._clients[role].exchange(method, path, body)
+        except ApiError as error:
+            if _transport(error):
+                self.calls.append(CallRecord(role, method, template, 0))
+            raise
+        self.calls.append(CallRecord(role, method, template, reply.status))
         return reply
 
     def _check_graphql(self, body):
@@ -199,13 +250,15 @@ class PolicyClient:
         name, owner = groups.get("run") or groups.get("tpl"), groups.get("owner")
         if not RUN_NAME.fullmatch(name or "") or owner != self.scope.owner:
             raise PolicyViolation("G-6", "a deletion needs the run-name pattern and the test owner")
-        if (owner, name) in self._topics_ok:
-            return
-        reply = self.request(role, "GET", f"/repos/{owner}/{name}/topics")
-        names = reply.body.get("names") if isinstance(reply.body, dict) else None
-        if reply.status != 200 or not isinstance(names, list) or TOPIC not in names:
+        if (owner, name) not in self._topics_ok:   # no read of the topic since the last deletion: read it now (the janitor, a caller that did not)
+            self.request(role, "GET", f"/repos/{owner}/{name}/topics")
+        if (owner, name) not in self._topics_ok:
             raise PolicyViolation("G-6", f"a deletion needs the topic {TOPIC}")
-        self._topics_ok.add((owner, name))
+        self._topics_ok.discard((owner, name))   # one deletion for one read: the next deletion of the name needs a read of its own
+
+    def forget_topics(self):
+        """Drop the topic reads that a deletion could use, so that each deletion reads the topic again (the janitor: a typed confirmation lies between)."""
+        self._topics_ok.clear()
 
     # -- conveniences for the libraries that expect a client with get and request (githubstate)
     def view(self, role):

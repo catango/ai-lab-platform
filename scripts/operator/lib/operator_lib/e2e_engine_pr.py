@@ -54,7 +54,7 @@ class PullPhases:
                 if isinstance(run, dict) and isinstance(run.get("name"), str) and run.get("id", 0) >= runs.get(run["name"], {}).get("id", 0):
                     runs[run["name"]] = run
             return runs if all(runs.get(n, {}).get("status") == "completed" for n in names) else None
-        runs, count = self.poll(done, sid)
+        runs, count = self.poll(sid, done)
         self.state.setdefault("polls", {})[sid] = count
         return runs
 
@@ -87,7 +87,7 @@ class PullPhases:
         self.check("S5.4", accepted, {"statuses": [pol.status_class(r.status) for r in replies.values()]},
                    error="GitHub refused a ruleset (HTTP %s)" % next((r.status for r in replies.values() if r.status != 201), 0))
         if accepted:
-            ids = {r["name"]: r["id"] for r in self.call("S5.list").body}
+            ids = {r.body["name"]: r.body["id"] for r in replies.values()}  # C-14: the ids and names come from the two 201 answers
             added, dropped = {}, {}
             for name in RULESETS:
                 echoed = self.call("S5.read", id=ids[name]).body
@@ -142,7 +142,7 @@ class PullPhases:
         body = self.script_ok("S7.body").text or "-"
         n = self.call("S7.open", body={"title": "Change an owned file", "head": branch, "base": self.default(), "body": body}).body["number"]
         self.state["change_pr"] = n
-        runs1 = self.wait_checks("S7.checks", sha1, (*REQUIRED, *self.legs()))
+        runs1 = self.wait_checks("S7.checks.first", sha1, (*REQUIRED, *self.legs()))
         gate = runs1.get("quality-gate", {})
         messages = []
         for leg in self.legs():  # the jobs that run the gate script; their annotations are where a finding can show
@@ -158,7 +158,7 @@ class PullPhases:
         entry = f"[[override]]\npath = {json.dumps(v['path'])}\nreason = {json.dumps(v['override_reason'])}\npr = {json.dumps(reason)}\n"
         self.git("S7.override", branch=branch, path=".template/overrides.toml", content=entry, message="Declare the override")
         sha2 = self.git("S7.push2", branch=branch).facts["sha"]
-        runs2 = self.wait_checks("S7.checks", sha2)
+        runs2 = self.wait_checks("S7.checks.second", sha2)
         green = self.conclusion(runs2, "quality-gate") == "success" and self.conclusion(runs2, "pr-contract") == "success"
         self.check("S7.4", green, {"quality_gate": self.conclusion(runs2, "quality-gate"), "pr_contract": self.conclusion(runs2, "pr-contract")})
 
@@ -209,7 +209,7 @@ class PullPhases:
             self.rec.record("S8.5", "skip", {"reason": "the edit was refused"})
         self.check("S8.6", reply.exit_code == 0 and reply.facts.get("reply_posted") is True, {"exit_code": reply.exit_code})
         final = self.read_threads(n)
-        stamps = [self.call("S8.read.comment", id=c, ok="any") for c in (comment, threads["machine"]["comment"])]
+        stamps = [self.call("S8.read.comment", id=comment, ok="any")]  # C-15: the approver's comment only
         mine = next((t for t in final if t["role"] == "approver"), {})
         self.rec.note("S8", "edited_comment", {"lastEditedAt_present": mine.get("last_edited", False), "editor_present": mine.get("editor", False),
                                                "edit_records": mine.get("edits", 0),
@@ -231,8 +231,7 @@ class PullPhases:
         tree = self.call("S9.tree", body={"base_tree": self.state["copy_tree"], "tree": entries}).body["sha"]
         commit = self.call("S9.commit", body={"message": f"Release {second} of the end-to-end copy", "tree": tree, "parents": [self.state["copy_commit"]]}).body["sha"]
         self.call("S9.ref", ref=self.state["default_branch"], body={"sha": commit, "force": False})
-        self.call("S9.tag", body={"ref": f"refs/tags/{tag2}", "sha": commit})
-        ref = self.call("S9.read.tag", ref=tag2).body
+        ref = self.call("S9.tag", body={"ref": f"refs/tags/{tag2}", "sha": commit}).body  # C-16: the echo of the creation names the commit
         self.state.update(second_tag=tag2, second_commit=commit, tags=[self.state["first_tag"], tag2])
         self.git("S9.pull", branch=self.default())
         check = self.script("S9.check")

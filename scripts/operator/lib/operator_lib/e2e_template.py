@@ -9,6 +9,7 @@ template's own copy of the `gh` grammar must equal the stand-in's (design 15.2: 
 import hashlib
 import os
 import re
+import tempfile
 import tomllib
 
 from . import e2e_grammar
@@ -101,3 +102,39 @@ def load(directory):
     except scenario_lib.ScenarioError as error:
         raise TemplateError(f"the scenario is refused: {error}") from None
     return scenario, (lambda: tree(directory))
+
+
+def as_text(data):
+    """The text of a file that the copy writes inline in its tree, or None for a file that is not text (it needs a blob call: S1.blob)."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if "\0" in text else text
+
+
+def non_text_files(files):
+    """How many files of `{path: (mode, bytes)}` are not text: S1.blob makes one call for each (design 17.4, C-7). The dry run counts them
+    from the clone and adds them to the owner's S1."""
+    return sum(1 for _, data in files.values() if as_text(data) is None)
+
+
+def blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (a git object name, not a security hash)
+
+
+def tree_id(entries):
+    """The id of the git tree that holds `entries` ({path: (mode, blob id)}), computed with `git` in a scratch repository (design 17.4, C-5): a
+    tree id is the hash of its content, modes included, so it equals the id that GitHub answers for `POST .../git/trees` when the tree is the
+    same. Only the index is written; no object is stored, and nothing leaves the machine."""
+    stdin = "".join(f"{mode} {sha} 0\t{path}\0" for path, (mode, sha) in sorted(entries.items()))
+    with tempfile.TemporaryDirectory(prefix="e2e-tree-") as scratch:
+        env = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
+        for args, text in ((("init", "--quiet"), None), (("update-index", "-z", "--index-info"), stdin), (("write-tree", "--missing-ok"), None)):
+            try:
+                result = process.run(["git", "-C", scratch, *args], allow=frozenset({"git"}), timeout=60, extra_env=env, input_text=text)
+            except (process.CommandMissing, process.CommandTimeout, process.PolicyViolation):
+                raise TemplateError("git could not compute a tree id") from None
+            if result.returncode != 0:
+                raise TemplateError("git could not compute a tree id")
+    return result.stdout.strip()

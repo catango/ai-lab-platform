@@ -191,8 +191,11 @@ It needs no token and calls nothing. Read, in order:
    `<owner>/<tpl>` (placeholders in the print), a user endpoint for the three accounts, or a git operation on the run repository. A line that names
    a production account, another repository, or a host other than the GitHub API and `github.com` is a defect: stop and tell Claude Code.
    The one exception is the two anonymous read-only lookups of the production accounts (S0.8, G-9), which name them as placeholders.
-3. The totals: calls per role, git operations, template scripts, assertions, and the expected API budget. Two dry runs of the same tag, pin, and
-   UTC day print the same totals and the same code.
+3. The totals: calls per role, git operations, template scripts, assertions, and the block `api budget per role`: for each role the planned
+   calls per phase, the `poll reserve`, the `resend reserve`, `needed`, `one preflight`, and the `spare` against the `limit assumed` (60 for each
+   account; the machine's GraphQL is counted in points against 5000). The block ends with the GraphQL documents with their points and the
+   `poll sites` with their caps and delays. Two dry runs of the same tag, pin, and UTC day print the same totals and the same code. **The dry run
+   uses no call and costs nothing**: repeat it as often as you like.
 4. The permission union per token equals the section 2 table. For `TE-O` it prints the fine-grained and the classic line.
 5. The token links: one for `TE-A`, `TE-M`, and the classic `TE-O` fallback, each `https://github.com/settings/tokens/new?scopes=<scopes>&description=e2e-<token>`
    with exactly the scopes of the union above, the same on every dry run. The fine-grained `TE-O` has no link: set its permissions by hand.
@@ -217,9 +220,18 @@ It asks, in this order: the logins of the test owner, approver, and machine (typ
 The client refuses every write.
 
 **Result:** phase S0 prints `S0.1 pass` to `S0.8 pass` (no production login or id, users match, three different users, the owner is a user
-account, scopes of each classic token are exactly the table's, none missing and none beyond; `TE-A` and `TE-M` must be classic; a fine-grained `TE-O`'s scopes are unknown and not judged), API budget at least 150 percent of the expected
-calls, no `e2e-` repository and no pending invitation, the production ids match the repository's files) and `preflight: nothing was changed.`, exit
-0. On a failure see section 3.5; a guard that refuses prints `refused: <reason>`, exit 1.
+account, scopes of each classic token are exactly the table's, none missing and none beyond; `TE-A` and `TE-M` must be classic; a fine-grained `TE-O`'s scopes are unknown and not judged), S0.6: each account's own
+`GET /rate_limit` shows `remaining` at least `needed` of the budget block of the dry run (one line per role and resource with `role`, `limit`,
+`remaining`, `needed`, `reset`), no `e2e-` repository and no pending invitation, the production ids match the repository's files) and `preflight: nothing was
+changed.`, exit 0. On a failure see section 3.5; a guard that refuses prints `refused: <reason>`, exit 1.
+
+**The window.** Each account has its own primary limit, assumed to be 60 calls per hour, and `reset` is the Unix time at which it renews; nothing
+assumes that the window began with your first call.
+
+- **Cost of one preflight: owner 1, approver 3, machine 2 calls** (the three `GET /rate_limit` reads are free). Keep room for one.
+- **Start `--apply` only when S0.6 passed in the preflight**, that is when every role's printed `remaining` is at least its `needed`. `--apply`
+  repeats S0 and S0.6 and refuses, changing nothing, otherwise.
+- If a role is short, **wait until the printed `reset`**, then run the preflight again or go straight to `--apply`. Do not try `--apply` in a loop.
 
 ### 3.4 Apply (operator user)
 
@@ -234,6 +246,9 @@ The script prints `run id: <run-id>` and the release tag and commit, then asks, 
 2. The three logins, then the owner login again, then the three tokens, as in section 3.3.
 
 Note `<run-id>`. Then do not touch the terminal.
+
+**One run per window.** A complete run leaves the owner about 17 calls (the limit assumed minus the owner's planned calls); a second run in the
+same window is refused by S0.6, so the next one starts after the printed `reset`.
 
 - **Ctrl-C once**, or SIGTERM: the script stops the phases, runs the cleanup S11, writes the report, and exits **130**. Further signals are ignored
   while the cleanup runs, so a cleanup that hangs can only be stopped from another session (section 6.5). A signal before anything was created
@@ -260,7 +275,8 @@ failed phase is skipped. S11 always runs.
 | `refused: the value is not a plausible token` or `no token was entered` | An empty or mistyped paste | Run again |
 | `refused: a token belongs to a production account`, `a token's user is not the typed login`, `two roles resolve to one user`, or `the owner login was not retyped as typed`, from `--preflight`; in `--apply` the failed assertion S0.2, S0.3, or S0.4 | A token created in the wrong account, a login typed wrongly, or a wrong retype | Only reads were made. Revoke the token, create it again in the right account, run the dry run again. A production account: revoke at once |
 | S0.5 fails | A classic token with fewer scopes than section 2, or with a scope beyond it, or a fine-grained `TE-A` or `TE-M` (the facts name the missing and the extra scopes per role, and in `not_classic` the roles whose token is not classic) | Revoke the token and create it again as a classic token with exactly the table's scopes (the link of the dry run, section 3.1) |
-| S0.6 fails | The rate limit is too low for the plan (the facts show remaining, limit, needed, and the reset time as a Unix time). A `limit` below `needed` is the account's limit: waiting does not help; do not run, and check the account in the browser. `limit: 0` means the reply carried no limit | Section 6.4 |
+| S0.6 fails | A role has fewer calls than its `needed` (the facts: one line per role and resource with `role`, `limit`, `remaining`, `needed`, `reset` as a Unix time). The refusal names which: `limit below the budget: waiting does not help` (the account's own limit is below `needed`: do not run, check the account in the browser), `wait for the reset: until <reset>` (the latest `reset` of the roles named; a `remaining` of 0 is this case too), or `no judgement possible` (a `limit` or a `remaining` is missing or not a number, or the `limit` is 0, which means the reply carried no limit) | Section 6.4 |
+| A phase fails with `not ready within <n> polls`, `RateLimited`, or `cleanup reserve` | A check or an invitation did not appear within the cap of its poll site, GitHub refused for a limit, or an account has fewer calls left than S11 and the next phase need. The remaining phases are skipped and S11 ran | Check `cleanup: verified yes`, then section 6.4 |
 | S0.7 fails, `an e2e- repository exists` or `an invitation is pending` | An earlier run did not clean up | Section 6.1, then run again |
 | S0.8 fails | The production ids in the repository's files differ from GitHub's | Stop and tell Claude Code; do not edit the files |
 | S1 or S2 fails with status 403 or 404 on a create or generate call, or `Resource not accessible by personal access token` | A fine-grained `TE-O` that does not cover the call | Cleanup has run. Create the classic `TE-O` (section 3.1, second row), run again, and tell Claude Code which call, so the table is corrected |
@@ -380,11 +396,17 @@ user would apply (design D9-7).
 
 ### 6.4 A rate limit
 
-The primary limit: S0.6 fails and the facts give the reset time as a Unix time. If `limit` is below `needed`, the limit itself is too
-low for the plan: waiting for the reset does not help, so do not run again; check the account in the browser (`limit: 0` means the reply carried
-no limit). If `limit` is at least `needed` and `remaining` is not, calls were used up: wait. The secondary limit: a phase fails with `rate limited`, the
-remaining phases are skipped, and S11 runs. Wait for the reset (at least an hour for the primary limit), run section 6.1 if anything is left, and
-run again later. Do not start another run meanwhile.
+The window is the one that `reset` names (a Unix time); the budget is per account (section 3.3, "The window").
+
+- **Short on `remaining`** (a `remaining` of 0 too): S0.6 says `wait for the reset`. Wait until the printed `reset` (the latest, if several roles are short), then run the
+  preflight again or go straight to `--apply`. Do not try `--apply` in a loop.
+- **A `limit` below `needed`:** S0.6 says `limit below the budget: waiting does not help`. The limit is the account's, so do not run again; check the
+  account in the browser (`no judgement possible`, or a `limit` of 0, means the reply carried no usable limit).
+- **One run per window**, and `--facts <run-id>`, `--cleanup`, and the recovery of a failed run draw from the same window: the owner's reserve covers
+  one janitor listing and two leftover repositories, no more.
+- **A run that stops on a limit** (a phase fails with `RateLimited` or `cleanup reserve`, the remaining phases are skipped) has run S11. Check
+  `cleanup: verified yes`, run section 6.1 if anything is left, wait for the printed `reset`, and start again from the preflight. Do not start
+  another run meanwhile.
 
 ### 6.5 The session dropped, or the script was killed
 
@@ -419,8 +441,11 @@ outcome is recorded in the pull request or the issue that runs it, and this sect
   that the classic fallback is then not needed.
 - That `TE-A` with `public_repo` alone can approve and merge the pull requests of S6, S8, and S9, including one that changes a workflow file (the
   scope `workflow` may be needed; S6.6 would fail), and that `TE-M` can push such a branch with `public_repo` and `workflow`.
-- The real answers of the API: rate-limit headers, the number of calls (against the budget of the dry run), the polling counts, and the
-  `x-oauth-scopes` header that S0.5 reads.
+- The real answers of the API: the rate-limit headers, the polling counts, and the `x-oauth-scopes` header that S0.5 reads.
+- The budget (design 17): that GitHub honours these counts, the `core` and `graphql` limits of the three accounts (the plan assumes 60 and 5000),
+  that `GET /rate_limit` is free, each role's calls against `needed` (`calls_vs_needed` in the `tool` of `report.json`), the real durations of the
+  poll sites (the delays are proposals), the point cost of the template's GraphQL documents, and that the `permissions` flags of an invitation
+  identify the write role (S4.4).
 - The count of S8.2 (1 or 2), and whether GitHub lets the machine edit the approver's comment (S8.4, S8.5).
 - The formats that the wrapper reads from the template's scripts (`initialize-project`, `review-threads`, `template-sync`) at the pinned commit:
   a changed format shows as a failed assertion, not a wrong pass.

@@ -96,7 +96,7 @@ class Base(unittest.TestCase):
         kwargs = dict(environ={"HOME": str(self.home)}, input_fn=answers, getpass_fn=secrets, out=self.lines.append, opener=Opener(),
                       require_release=lambda root, out=print: CHECK, now=NOW,
                       template_loader=lambda directory: (self.scenario, lambda: ex.template_files(h.production())), template_check=lambda d, p: None,
-                      pins_path=str(pins), broker_parent=str(self.parent), new_run_id=lambda: h.RUN_ID, desired_path=str(DESIRED), polls=3, sleep=lambda seconds: None,
+                      pins_path=str(pins), broker_parent=str(self.parent), new_run_id=lambda: h.RUN_ID, desired_path=str(DESIRED), sleep=lambda seconds: None,
                       engine_factory=StubEngine, executors_factory=lambda ctx: None)
         kwargs.update(over)
         with contextlib.redirect_stderr(io.StringIO()):

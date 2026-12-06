@@ -94,7 +94,15 @@ class PullRoutes:
         if not repo:
             return 404, {"message": "Not Found"}
         entry = self.check_runs(repo, g["sha"])
-        entry["polls"] += 1
+        role = self.accounts[login]["role"]
+        # The approver sees the workflows start one after the other (3 polls: only pr-contract, then the leg still running, then everything); the
+        # machine's two polls of a head see pr-contract first and everything the second time (RL-2 plans 3 and 2 rounds)
+        entry["polls"] = entry.get("seen", {}).get(role, 0) + 1
+        entry.setdefault("seen", {})[role] = entry["polls"]
+        if role == "machine" and entry["polls"] > 1:
+            entry["polls"] = 3
+        if self.b.get("checks_never") and role == "approver":
+            entry["polls"] = min(entry["polls"], 2)   # the leg never completes
         # One workflow at a time, as they start: the first poll shows pr-contract only, the second adds ci.yml's first jobs (the leg still running),
         # the third has everything.
         shown = entry["runs"][:1] if entry["polls"] == 1 else entry["runs"][:3] if entry["polls"] == 2 else entry["runs"]

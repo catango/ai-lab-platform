@@ -38,6 +38,9 @@ owner    GET     /user                                                        me
 approver GET     /user                                                        meta
 machine  GET     /user                                                        meta
 owner    GET     /rate_limit                                                  meta
+approver GET     /rate_limit                                                  meta
+machine  GET     /rate_limit                                                  meta
+approver GET     /users/{owner}/repos                                         meta
 owner    GET     /user/repos                                                  meta
 approver GET     /user/repos                                                  meta
 machine  GET     /user/repos                                                  meta
@@ -57,7 +60,6 @@ owner    PATCH   /repos/{owner}/{tpl}                                         re
 owner    GET     /repos/{owner}/{tpl}                                         meta
 owner    GET     /repos/{owner}/{tpl}/commits                                 meta
 owner    GET     /repos/{owner}/{tpl}/git/trees/{ref}                         meta
-owner    GET     /repos/{owner}/{tpl}/git/ref/tags/{ref}                      meta
 owner    POST    /repos/{owner}/{tpl}/generate                                repo
 owner    PUT     /repos/{owner}/{run}/topics                                  repo
 owner    GET     /repos/{owner}/{run}                                         meta
@@ -81,15 +83,14 @@ owner    PUT     /repos/{owner}/{run}/actions/permissions/workflow            ac
 owner    PUT     /repos/{owner}/{run}/actions/permissions/fork-pr-contributor-approval  actions
 owner    PUT     /repos/{owner}/{run}/actions/permissions/artifact-and-log-retention    actions
 owner    PUT     /repos/{owner}/{run}/collaborators/{login}                   repo
-owner    GET     /repos/{owner}/{run}/collaborators/{login}/permission        repo
-owner    GET     /repos/{owner}/{run}/invitations                             repo
 owner    POST    /repos/{owner}/{run}/rulesets                                repo
-owner    GET     /repos/{owner}/{run}/rulesets                                repo
 owner    GET     /repos/{owner}/{run}/rulesets/{id}                           repo
 machine  POST    /repos/{owner}/{run}/rulesets                                none
 machine  POST    /repos/{owner}/{run}/git/refs                                none
 machine  GET     /repos/{owner}/{run}                                         meta
 approver GET     /repos/{owner}/{run}                                         meta
+approver GET     /repos/{owner}/{run}/commits                                 meta
+machine  GET     /repos/{owner}/{tpl}                                         meta
 machine  GET     /repos/{owner}/{run}/commits/{sha}/check-runs                meta
 machine  GET     /repos/{owner}/{run}/check-runs/{id}/annotations             meta
 machine  PUT     /repos/{owner}/{run}/pulls/{n}/merge                         pulls

@@ -12,8 +12,10 @@ the index lists the document) are repeated here for `e2e.md`.
 import re
 import unittest
 
+import e2e_run as run
 import helpers  # noqa: F401
 from operator_lib import e2e_phases as phases
+from operator_lib import e2e_scenario as scenario_lib
 from operator_lib import e2e_plan as plan
 from operator_lib import e2e_table as table
 
@@ -189,6 +191,81 @@ class RunbookText(unittest.TestCase):
         for token in ("T2", "T3", "TE-O", "TE-A", "TE-M"):
             self.assertIn(token, row[0])
         self.assertIn("e2e.md", read(OPERATOR_MD))
+
+
+class WindowRule(unittest.TestCase):
+    """T-54 (design 17.7): `e2e.md` 3.2 to 3.5 and 6.4 give the window rule, and what it tells the operator to read is what the dry run prints."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = read(E2E_MD)
+        cls.dry = plan.render(scenario_lib.load(run.SCENARIO), 0)
+        flat = lambda text: " ".join(text.split())   # the runbook wraps its lines
+        cls.s32 = flat(section(cls.text, "### 3.2", "### 3.3"))
+        cls.s33 = flat(section(cls.text, "### 3.3", "### 3.4"))
+        cls.s34 = flat(section(cls.text, "### 3.4", "### 3.5"))
+        cls.s35 = flat(section(cls.text, "### 3.5", "### 3.6"))
+        cls.s64 = flat(section(cls.text, "### 6.4", "### 6.5"))
+
+    def test_the_dry_run_uses_no_call(self):
+        self.assertIn("uses no call and costs nothing", self.s32)
+        self.assertIn("repeat it as often as you like", self.s32)
+        self.assertIn("nothing was called", self.dry)
+
+    def test_every_name_of_the_budget_block_that_the_runbook_tells_the_operator_to_read_is_printed(self):
+        named = re.findall(r"`(api budget per role|poll reserve|resend reserve|needed|one preflight|spare|limit assumed|poll sites)`", self.s32)
+        self.assertEqual(8, len(set(named)), "the runbook names every column of the block")
+        for name in set(named):
+            self.assertIn(name, self.dry, name)
+
+    def test_the_preflight_cost_per_role_is_the_one_the_plan_has(self):
+        found = re.search(r"Cost of one preflight: owner (\d+), approver (\d+), machine (\d+) calls", self.s33)
+        self.assertTrue(found, "the cost line of the preflight")
+        core = {row.role: row.preflight for row in plan.budget() if row.resource == "core"}
+        self.assertEqual((core["owner"], core["approver"], core["machine"]), tuple(int(n) for n in found.groups()))
+        self.assertIn("`GET /rate_limit` reads are free", self.s33)
+
+    def test_the_rule_for_the_start_the_wait_and_the_loop(self):
+        for phrase in ("Start `--apply` only when S0.6 passed in the preflight", "wait until the printed `reset`", "Do not try `--apply` in a loop"):
+            self.assertIn(phrase, self.s33)
+        self.assertIn("`--apply` repeats S0 and S0.6 and refuses, changing nothing", self.s33)
+
+    def test_one_run_per_window_and_what_it_leaves_the_owner(self):
+        self.assertIn("**One run per window.**", self.s34)
+        found = re.search(r"leaves the owner about (\d+) calls", self.s34)
+        owner = next(row for row in plan.budget() if row.role == "owner" and row.resource == "core")
+        self.assertEqual(plan.LIMIT_ASSUMED - owner.planned, int(found.group(1)))
+
+    def test_the_window_is_shared_with_facts_cleanup_and_recovery(self):
+        self.assertIn("`--facts <run-id>`, `--cleanup`, and the recovery of a failed run draw from the same window", self.s64)
+        self.assertIn("**One run per window**", self.s64)
+
+    def test_a_limit_below_needed_is_the_accounts_and_waiting_does_not_help(self):
+        self.assertIn("`limit below the budget: waiting does not help`", self.s35)
+        self.assertIn("waiting does not help", self.s35)
+        self.assertIn("`limit below the budget: waiting does not help`", self.s64)
+        self.assertIn("check the account in the browser", self.s64)
+
+    def test_the_refusals_that_the_runbook_names_are_the_texts_the_preflight_writes(self):
+        source = (ROOT / "scripts/operator/lib/operator_lib/e2e_preflight.py").read_text()
+        for refusal in ("limit below the budget: waiting does not help", "wait for the reset", "no judgement possible"):
+            self.assertIn(refusal, source)
+            self.assertIn(refusal, self.s35)
+
+    def test_a_run_that_stops_on_a_limit_has_run_s11_and_is_started_again_from_the_preflight(self):
+        for phrase in ("has run S11", "`cleanup: verified yes`", "wait for the printed `reset`", "start again from the preflight"):
+            self.assertIn(phrase, self.s64)
+        self.assertIn("cleanup reserve", self.s35)
+
+    def test_the_150_percent_rule_is_gone(self):
+        self.assertNotIn("150 percent", self.text)
+
+    def test_a_missing_sentence_is_caught(self):
+        """Mutation check: with the cost line of the preflight changed the test above fails (the cost of the approver becomes 4)."""
+        changed = self.s33.replace("approver 3", "approver 4")
+        found = re.search(r"Cost of one preflight: owner (\d+), approver (\d+), machine (\d+) calls", changed)
+        core = {row.role: row.preflight for row in plan.budget() if row.resource == "core"}
+        self.assertNotEqual((core["owner"], core["approver"], core["machine"]), tuple(int(n) for n in found.groups()))
 
 
 if __name__ == "__main__":

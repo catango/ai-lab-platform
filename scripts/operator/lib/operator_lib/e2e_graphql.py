@@ -7,6 +7,7 @@ that reads a repository must name it in the variables `owner` and `name` (`kind`
 to its exact text, the exact set of its variables, and the shape of their values: the repository of such a call is fixed by the earlier read of this
 run's own PR, which the client cannot check.
 """
+import math
 import re
 
 TEMPLATE_THREADS = (
@@ -87,3 +88,43 @@ def violation(body, owner, run):
         if not isinstance(value, str) or (key != "body" and not _NODE_ID.fullmatch(value)) or len(value) > MAX_BODY:
             return "G-5", "a variable of the document does not have the shape of an ID or a text"
     return None
+
+
+# -- the cost of a document in points (CR-39 design 17.3)
+_PAGE = re.compile(r"\b(?:first|last)\s*:\s*([0-9]+)")
+
+
+def cost(document):
+    """GitHub's formula as design 17.3 reads it: the requests that the connections of the document need (a connection with `first` or `last` costs
+    one request for each node of its parent, and every parent returns the most it can), divided by 100, rounded up, at least 1. A mutation or a
+    query without a connection costs 1. Computed from the text, so a changed document changes its cost."""
+    # One pass over the characters, no regular expression over the whole text: `args` is the text of the parenthesised group that was closed last,
+    # and it counts for the next `{` only when nothing but blanks lies between them (a field with arguments); parentheses nest.
+    multiplier, stack, requests = 1, [1], 0
+    args, depth, start = None, 0, 0
+    for index, char in enumerate(document):
+        if depth:
+            depth += (char == "(") - (char == ")")
+            if depth == 0:
+                args = document[start:index]
+        elif char == "(":
+            depth, start, args = 1, index + 1, None
+        elif char == "{":
+            page = _PAGE.search(args or "")
+            if page:
+                requests += multiplier
+                multiplier *= int(page.group(1))
+            stack.append(multiplier)
+            args = None
+        elif char == "}":
+            if len(stack) > 1:
+                stack.pop()
+            multiplier = stack[-1]
+            args = None
+        elif not char.isspace():
+            args = None
+    return max(1, math.ceil(requests / 100))
+
+
+# What each GraphQL step of the phase table sends, by the name of the document above (the template script forms and the engine's own step).
+FORM_DOCUMENT = {"checkpoint-ready": "TEMPLATE_READY", "threads-list": "TEMPLATE_THREADS", "threads-reply": "TEMPLATE_REPLY"}
