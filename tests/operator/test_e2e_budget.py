@@ -303,6 +303,24 @@ class CleanupReserve(unittest.TestCase):
         self.assertEqual(8 + 5, phases.role_calls("S1", "owner", non_text=5))
 
 
+class CostScan(unittest.TestCase):
+    """`e2e_graphql.cost` reads a text in one pass (CodeQL flagged a regular expression over it as polynomial)."""
+
+    def test_a_long_text_of_repetitions_is_read_at_once(self):
+        import time
+        started = time.monotonic()
+        for text in ("a" + " " * 200000 + "0" * 200000, "(" * 50000, "a(" + "0" * 200000, "{" * 50000 + "}" * 50000):
+            graphql.cost(text)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_unbalanced_braces_do_not_raise(self):
+        self.assertEqual(1, graphql.cost("}}}"))
+        self.assertEqual(1, graphql.cost("query { a "))
+
+    def test_nested_parentheses_in_the_arguments_count_for_their_field(self):
+        self.assertEqual(1, graphql.cost("query { a(x: f(1), first: 5) { id } }"))
+
+
 class ReportCounts(unittest.TestCase):
     """Design 17.8: the report holds each role's calls against `needed` as counts in `tool` (T-55 compares them on the first real run)."""
 

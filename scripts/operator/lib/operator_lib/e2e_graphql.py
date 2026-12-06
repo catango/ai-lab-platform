@@ -91,7 +91,6 @@ def violation(body, owner, run):
 
 
 # -- the cost of a document in points (CR-39 design 17.3)
-_FIELD = re.compile(r"(\w+)\s*(\((?:[^()]|\([^()]*\))*\))?\s*\{|\}")
 _PAGE = re.compile(r"\b(?:first|last)\s*:\s*([0-9]+)")
 
 
@@ -99,17 +98,31 @@ def cost(document):
     """GitHub's formula as design 17.3 reads it: the requests that the connections of the document need (a connection with `first` or `last` costs
     one request for each node of its parent, and every parent returns the most it can), divided by 100, rounded up, at least 1. A mutation or a
     query without a connection costs 1. Computed from the text, so a changed document changes its cost."""
+    # One pass over the characters, no regular expression over the whole text: `args` is the text of the parenthesised group that was closed last,
+    # and it counts for the next `{` only when nothing but blanks lies between them (a field with arguments); parentheses nest.
     multiplier, stack, requests = 1, [1], 0
-    for found in _FIELD.finditer(document):
-        if found.group(0) == "}":
-            stack.pop()
+    args, depth, start = None, 0, 0
+    for index, char in enumerate(document):
+        if depth:
+            depth += (char == "(") - (char == ")")
+            if depth == 0:
+                args = document[start:index]
+        elif char == "(":
+            depth, start, args = 1, index + 1, None
+        elif char == "{":
+            page = _PAGE.search(args or "")
+            if page:
+                requests += multiplier
+                multiplier *= int(page.group(1))
+            stack.append(multiplier)
+            args = None
+        elif char == "}":
+            if len(stack) > 1:
+                stack.pop()
             multiplier = stack[-1]
-            continue
-        page = _PAGE.search(found.group(2) or "")
-        if page:
-            requests += multiplier
-            multiplier *= int(page.group(1))
-        stack.append(multiplier)
+            args = None
+        elif not char.isspace():
+            args = None
     return max(1, math.ceil(requests / 100))
 
 
