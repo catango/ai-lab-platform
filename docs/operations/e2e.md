@@ -165,14 +165,16 @@ A run takes about an hour, most of it waiting for the checks of the generated re
 
 ### 3.1 Create the three tokens (approver, browser, one per account)
 
-Create each token while logged in as the account it belongs to, with the type and the permissions of the section 2 table and no other permission.
-Names carry the date, for example `e2e-owner-<date>`. Do not copy a token anywhere except the prompt of the script; close the page after copying.
+Create each token while logged in as the account it belongs to, with the type and the permissions of the section 2 table and no other permission:
+tick only those scopes. `--preflight` refuses a classic token with a scope beyond the table, and `repo` is not `public_repo`.
+For a classic token, open its link from the dry run (section 3.2) while signed in as that account: the link only pre-ticks the scopes and fills
+the name. The table decides: check the ticked scopes against it, set the shortest expiry, generate. Add the date to the name if you wish (`e2e-TE-A-<date>`). Do not copy a token anywhere except the prompt of the script; close the page after copying.
 
 | Token | Page | Settings |
 |---|---|---|
 | `TE-O` | Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token | Resource owner: the test owner. Expiration: custom, the day after today, or the shortest the page allows. Repository access: **All repositories**. Repository permissions: those of the table |
-| `TE-O` fallback | Settings, Developer settings, Personal access tokens, Tokens (classic), Generate new token (classic) | Expiration: the shortest offered. Scopes: those of the table |
-| `TE-A`, `TE-M` | The same classic page, logged in as the stand-in or the machine account | Expiration: the shortest offered. Scopes: those of the table |
+| `TE-O` fallback | The classic link of the dry run, or Settings, Developer settings, Personal access tokens, Tokens (classic), Generate new token (classic) | Expiration: the shortest offered. Scopes: those of the table, no other |
+| `TE-A`, `TE-M` | The classic link of the dry run, signed in as the stand-in or the machine account | Expiration: the shortest offered. Scopes: those of the table, no other |
 
 **Result:** three tokens that exist only in your clipboard and on the three pages. Each page shows its token once.
 
@@ -188,10 +190,14 @@ It needs no token and calls nothing. Read, in order:
 2. The plan: for each phase S0 to S11 its guards, `would:` lines, and `assert` lines. Every `would:` line names a repository `<owner>/<run-repo>` or
    `<owner>/<tpl>` (placeholders in the print), a user endpoint for the three accounts, or a git operation on the run repository. A line that names
    a production account, another repository, or a host other than the GitHub API and `github.com` is a defect: stop and tell Claude Code.
+   The one exception is the two anonymous read-only lookups of the production accounts (S0.8, G-9), which name them as placeholders.
 3. The totals: calls per role, git operations, template scripts, assertions, and the expected API budget. Two dry runs of the same tag, pin, and
    UTC day print the same totals and the same code.
 4. The permission union per token equals the section 2 table. For `TE-O` it prints the fine-grained and the classic line.
-5. The last three lines: `dry run: nothing was called and nothing was written. Run again with --apply.`, then
+5. The token links: one for `TE-A`, `TE-M`, and the classic `TE-O` fallback, each `https://github.com/settings/tokens/new?scopes=<scopes>&description=e2e-<token>`
+   with exactly the scopes of the union above, the same on every dry run. The fine-grained `TE-O` has no link: set its permissions by hand.
+   The script opens nothing and creates no token (GitHub has no call for it); you open a link in the browser, signed in as that account (section 3.1).
+6. The last three lines: `dry run: nothing was called and nothing was written. Run again with --apply.`, then
    `pin: set, the template clone is at the pinned commit` (or `unset`, with the reason `--apply` is refused), then the confirmation code line.
 
 The code is the first 8 hexadecimal characters of a hash of the release commit, the digest of the pin file, and today's UTC date. It changes
@@ -211,7 +217,7 @@ It asks, in this order: the logins of the test owner, approver, and machine (typ
 The client refuses every write.
 
 **Result:** phase S0 prints `S0.1 pass` to `S0.8 pass` (no production login or id, users match, three different users, the owner is a user
-account, scopes of classic tokens cover the table (a fine-grained token's scopes are unknown), API budget at least 150 percent of the expected
+account, scopes of each classic token are exactly the table's, none missing and none beyond (a fine-grained token's scopes are unknown), API budget at least 150 percent of the expected
 calls, no `e2e-` repository and no pending invitation, the production ids match the repository's files) and `preflight: nothing was changed.`, exit
 0. On a failure see section 3.5; a guard that refuses prints `refused: <reason>`, exit 1.
 
@@ -253,8 +259,8 @@ failed phase is skipped. S11 always runs.
 | `refused: a login is a production account`, `two roles were typed with one login`, `a login is missing or is not a GitHub login` | A login typed wrongly, or a production account | Nothing was called. Type the three test logins. Never edit the script or the configuration to pass this |
 | `refused: the value is not a plausible token` or `no token was entered` | An empty or mistyped paste | Run again |
 | `refused: a token belongs to a production account`, `a token's user is not the typed login`, `two roles resolve to one user`, or `the owner login was not retyped as typed`, from `--preflight`; in `--apply` the failed assertion S0.2, S0.3, or S0.4 | A token created in the wrong account, a login typed wrongly, or a wrong retype | Only reads were made. Revoke the token, create it again in the right account, run the dry run again. A production account: revoke at once |
-| S0.5 fails | A classic token with fewer scopes than section 2 | Revoke it and create it again with the printed union |
-| S0.6 fails | The rate limit is too low for the plan (the facts show remaining, needed, and the reset time as a Unix time) | Section 6.4 |
+| S0.5 fails | A classic token with fewer scopes than section 2, or with a scope beyond it (the facts name the missing and the extra scopes per role) | Revoke the token and create it again with exactly the table's scopes (the link of the dry run, section 3.1) |
+| S0.6 fails | The rate limit is too low for the plan (the facts show remaining, limit, needed, and the reset time as a Unix time; a limit far below the needed count is the account's limit, not used-up calls) | Section 6.4 |
 | S0.7 fails, `an e2e- repository exists` or `an invitation is pending` | An earlier run did not clean up | Section 6.1, then run again |
 | S0.8 fails | The production ids in the repository's files differ from GitHub's | Stop and tell Claude Code; do not edit the files |
 | S1 or S2 fails with status 403 or 404 on a create or generate call, or `Resource not accessible by personal access token` | A fine-grained `TE-O` that does not cover the call | Cleanup has run. Create the classic `TE-O` (section 3.1, second row), run again, and tell Claude Code which call, so the table is corrected |
