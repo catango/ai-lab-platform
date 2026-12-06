@@ -36,7 +36,7 @@ ADR-004, ADR-006, and ADR-007 were listed in baseline v0.1, never written, and a
 | [CR-2](cr/CR-2/README.md) | Stage 1 foundation: toolchain, quality gate, `pr-contract`, CI | Implemented; the timed reset test (AC1-7) is the approver's |
 | [CR-18](cr/CR-18/README.md) | Operator tier: reviewed scripts for credentialed tasks (facts, GitHub setup) | PRs 1 to 5 and 7a merged; the rest is carried by ADR-012 and ADR-011; to be closed by the approver (CR-57 step U-1) |
 | [CR-21](cr/CR-21/README.md) | ADR-003 rule PC-8: operator script review section | Implemented |
-| [CR-39](cr/CR-39/README.md) | Software template design (ADR-008) | Design merged |
+| [CR-39](cr/CR-39/README.md) | Software template design (ADR-008) | Design merged; the e2e amendment for the API budget per role (section 17) is in review (PR 98) |
 | [CR-9002](cr/CR-9002/README.md) | Automated new-project initiation: one operator command for repository, settings, rulesets, lab setup, init PR prompt, facts (placeholder number, no issue yet) | Design, draft |
 | [CR-43](cr/CR-43/README.md) | Security and CI baseline design (ADR-009) | Design merged; nothing implemented |
 | [CR-45](cr/CR-45/README.md) | Token optimisation and metrics design (ADR-010) | Design merged; nothing implemented |
