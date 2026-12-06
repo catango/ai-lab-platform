@@ -171,10 +171,13 @@ class Fake(GitRoutes, PullRoutes):
             used["graphql_calls"] += 1
             query = (body or {}).get("query") if isinstance(body, dict) else None
             used["graphql"] += e2e_graphql.cost(query) if isinstance(query, str) else 1
-            if used["graphql"] > self.limit_of(login, "graphql"):
+            if used["graphql"] > self.limit_of(login, "graphql") or self.b.get("graphql_limited"):
                 return 200, {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit already exceeded"}]}, self.rate_headers(login, path)
             return None
         used["core"] += 1
+        drain = self.b.get("drain")   # (role, n, left): when the role makes its n-th call, someone else uses the window up to `left` calls
+        if drain and self.accounts[login]["role"] == drain[0] and used["core"] == drain[1]:
+            used["core"] = self.limit_of(login, "core") - drain[2]
         if used["core"] > self.limit_of(login, "core"):
             return 403, {"message": "API rate limit exceeded"}, self.rate_headers(login, path)
         return None

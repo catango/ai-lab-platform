@@ -73,10 +73,10 @@ class World:
     def __exit__(self, *exc):
         return self.fake.__exit__(*exc)
 
-    def client(self, *, read_only=False, scope=None, opener=None):
+    def client(self, *, read_only=False, scope=None, opener=None, sleep=lambda seconds: None):
         return e2e_policy.PolicyClient(scope or e2e_policy.RunScope(self.typed["owner"], RUN_ID), self.tokens,
                                        production_logins=[self.prod.approver_login, self.prod.machine_login], read_only=read_only,
-                                       opener=opener or self.fake.opener())
+                                       opener=opener or self.fake.opener(), sleep=sleep)
 
 
 # -- a fake report, for the report and record tests

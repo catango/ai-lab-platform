@@ -34,6 +34,10 @@ def describe(error):
     return str(error) if isinstance(error, (StepFailed, pol.PolicyViolation)) else type(error).__name__
 
 
+class CleanupReserve(StepFailed):
+    """RL-5: an account has fewer calls left than S11 and the next phase need. The run stops as on a 429; S11 still runs."""
+
+
 @dataclass
 class Outcome:
     exit_code: int = 0
@@ -92,6 +96,7 @@ class Engine(PullPhases):
         self.budget_refused = False   # S0.6 refused the run: nothing was created and nothing is called afterwards (design 17.6)
         self.interrupted = False
         self.pre = None
+        self.mark = 0     # the number of calls made when S0.6 read the limits: RL-5 counts the calls since
         self.scenario = cfg.scenario
         self.executors = cfg.executors
 
@@ -121,13 +126,15 @@ class Engine(PullPhases):
                 self.broken.add(phase.id)
                 return
             try:
+                if not cleanup:
+                    self.keep_cleanup_reserve(phase)
                 getattr(self, phase.id.lower())()
                 if any(self.rec.results.get(c.id, {}).get("result") == "fail" for c in phase.checks):
                     self.broken.add(phase.id)
             except FAILURES as error:
                 self.fail_next(phase, describe(error))
                 self.broken.add(phase.id)
-                if isinstance(error, pol.RateLimited):
+                if isinstance(error, (pol.RateLimited, CleanupReserve)):
                     self.stop = True
             except preflight.guards.Refused as refused:
                 self.budget_refused = refused.code == "S0.6"
@@ -136,6 +143,27 @@ class Engine(PullPhases):
                 self.stop = True
         finally:
             self.rec.end(phase.id)
+
+    def remaining(self, role):
+        """The calls that `role` has left in its window (RL-5): the `x-ratelimit-remaining` of its last response; before the role's first response
+        the `remaining` that S0.6 read, less the calls the role has made since. None when neither is known (S0.6 has not run)."""
+        seen = self.client.rate.get(role)
+        if seen:
+            return seen[0]
+        start = next((row["remaining"] for row in (self.pre.rate.values() if self.pre else ()) if row["role"] == role and row["resource"] == "core"), None)
+        if start is None:
+            return None
+        made = sum(1 for call in self.client.calls[self.mark:] if call.role == role and call.template != "/rate_limit")
+        return start - made
+
+    def keep_cleanup_reserve(self, phase):
+        """RL-5, before each phase but S11: for every role, the calls left must cover that role's calls of S11 plus its planned calls in this phase.
+        If one role is short the run stops (`CleanupReserve`), S11 runs, and nothing waits."""
+        for role in table.ROLES:
+            left = self.remaining(role)
+            need = phases.role_calls("S11", role) + phases.role_calls(phase.id, role, self.cfg.non_text)
+            if left is not None and left < need:
+                raise CleanupReserve(f"{phase.id}: cleanup reserve, the {role} account has {left} call(s) left and S11 with this phase need {need}")
 
     def fail_next(self, phase, message):
         pending = [c for c in phase.checks if c.id not in self.rec.results]
@@ -231,6 +259,7 @@ class Engine(PullPhases):
         def record(check_id, ok, facts):
             self.rec.record(check_id, "pass" if ok else "fail", facts, error=None if ok else "the assertion did not hold")
         self.pre = preflight.preflight(self.client, self.cfg.typed, self.cfg.production, self.cfg.retyped_owner, record, self.cfg.non_text)
+        self.mark = self.pre.mark
         self.ids.ids = {role: user["id"] for role, user in self.pre.users.items()}
         self.rec.note("S0", "leftover_repositories", self.pre.leftovers)
 

@@ -264,8 +264,9 @@ def _identities(typed, tokens, run_id, production):
                              production_ids=sorted(production.ids))
 
 
-def _client(scope, tokens, production, read_only, opener):
-    return pol.PolicyClient(scope, tokens, production_logins=[production.approver_login, production.machine_login], read_only=read_only, opener=opener)
+def _client(scope, tokens, production, read_only, opener, sleep):
+    return pol.PolicyClient(scope, tokens, production_logins=[production.approver_login, production.machine_login], read_only=read_only, opener=opener,
+                            sleep=sleep)
 
 
 def preflight_mode(run):
@@ -276,7 +277,7 @@ def preflight_mode(run):
         return exitcodes.FAILED
     typed, retyped, tokens = got
     ids = _identities(typed, tokens, run.run_id, run.production)
-    client = _client(pol.RunScope(typed["owner"], run.run_id), tokens, run.production, True, env.opener)
+    client = _client(pol.RunScope(typed["owner"], run.run_id), tokens, run.production, True, env.opener, env.sleep)
     results = []
     try:
         preflight_lib.preflight(client, typed, run.production, retyped, lambda cid, ok, facts: results.append((cid, ok, facts)), run.non_text)
@@ -315,7 +316,7 @@ def apply_mode(run):
         return exitcodes.FAILED
     typed, retyped, tokens = got
     scope = pol.RunScope(typed["owner"], run.run_id)
-    client = _client(scope, tokens, run.production, False, env.opener)
+    client = _client(scope, tokens, run.production, False, env.opener, env.sleep)
     ids = _identities(typed, tokens, run.run_id, run.production)
     recorder = report_lib.Recorder(ids, run.run_id)
     remote_for = env.remote_for or default_remote_for(client)

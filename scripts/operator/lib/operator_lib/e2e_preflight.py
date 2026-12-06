@@ -21,6 +21,7 @@ class Preflight:
     remaining: int = 0          # the owner's `core` remaining (the report's `rate_limit_start`)
     reset: str = ""
     rate: dict = field(default_factory=dict)    # "owner", "approver", "machine", "machine graphql" -> role, resource, limit, remaining, needed, reset
+    mark: int = 0               # the number of calls of the client when S0.6 read the limits (RL-5 counts the calls made since)
     leftovers: int = 0
     invitations: dict = field(default_factory=dict)
 
@@ -142,6 +143,7 @@ def _run(client, typed, production, retyped_owner, record, result, non_text):
         "not_classic": fine_grained,
     })
     result.rate, refusal = rate_limits(client, non_text)
+    result.mark = len(client.calls)
     result.remaining, result.reset = result.rate["owner"]["remaining"] or 0, result.rate["owner"]["reset"]
     record("S0.6", refusal is None, {**result.rate, **({"refusal": refusal} if refusal else {})})
     if refusal:   # before any write, in --preflight and in --apply; nothing is called afterwards

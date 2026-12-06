@@ -373,6 +373,13 @@ def all_rest():
     return [step for _, step in all_steps()]
 
 
+def role_calls(phase_id, role, non_text=0):
+    """The planned calls of `role` in one phase that count against its `core` limit (no GraphQL, no `GET /rate_limit`), as the budget table counts
+    them: a poll site counts its planned rounds, and the owner's S1 adds one call per non-text file (design 17.3)."""
+    return sum(step.times + (non_text if step.per_file else 0) for pid, step in all_steps()
+               if pid == phase_id and step.role == role and step.counted and step.template != "/graphql")
+
+
 def rest_keys():
     return {step.key for step in all_rest()}
 

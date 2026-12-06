@@ -54,3 +54,7 @@ redirect = true
 # annotation, so S7.2 cannot read it through the API calls of the policy table.
 [real-gate-shape]
 real_gate_shape = true
+
+# GitHub refuses every GraphQL call with a 200 and an error body of type RATE_LIMITED (the status does not say it).
+[graphql-limited]
+graphql_limited = true

@@ -38,7 +38,7 @@ def run_engine(behaviour="default", *, fail=None, facts=None, interrupt_at=None,
     with h.World(behaviour, **world_args) as world:
         if setup:
             setup(world)
-        client = world.client(read_only=read_only)
+        client = world.client(read_only=read_only, sleep=(sleeps.append if sleeps is not None else (lambda seconds: None)))
         scenario = scenario_lib.load(SCENARIO)
         if scenario_edit:
             scenario_edit(scenario)  # after validation: what the engine does with a value that the validator would let through
