@@ -225,7 +225,7 @@ S5 printed HTTP 422 with a message class. The repositories are deleted by the cl
 
 ### 5.4 A rate limit
 
-The primary limit: S0 refuses to start and prints the reset time. The secondary limit: a phase fails with `rate limited`, cleanup tries to run. Wait for the time printed (at least an hour for the primary limit), run section 5.1 if anything is left, and run again later. Do not start another run meanwhile.
+The primary limit: S0 refuses to start and prints the reset time. The secondary limit: a phase fails with `rate limited`, cleanup tries to run. Wait for the time printed (at least an hour for the primary limit), run section 5.1 if anything is left, and run again later. Do not start another run meanwhile. **Amended 2026-12-06:** the limit is per account and is checked per role, with the budget of design section 17; the window rule (when a preflight and an `--apply` fit one window) is in 17.7 and in `docs/operations/e2e.md` after plan row 20.
 
 ### 5.5 The session dropped, or the script was killed
 
