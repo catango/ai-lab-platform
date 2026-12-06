@@ -12,7 +12,6 @@ from . import e2e_plan as plan
 from . import e2e_table as table
 
 _GUARD_CHECK = {"G-1": "S0.1", "G-2": "S0.2", "G-3": "S0.3", "G-4": "S0.4", "G-8": "S0.7"}
-_IMPLIED = {"repo": {"public_repo"}}
 
 
 @dataclass
@@ -40,14 +39,28 @@ def scope_names(reply):
     return sorted(s.strip() for s in header.split(",") if s.strip())
 
 
-def scopes_cover(role, scopes):
-    """True when the scopes of a classic token cover what the policy table needs of `role`; an unknown set is not judged."""
+def scope_findings(role, scopes):
+    """(missing, extra) scope names of a classic token against the policy table's union for `role`, both sorted; ([], []) for an unknown set.
+
+    The allowed set is exactly the table's union: no scope stands in for another (`repo` is not `public_repo`), so a token with more than its
+    role needs is refused, as the runbook says ("no other scope"). A fine-grained token has no scope header and is not judged.
+    """
     if scopes == "unknown":
-        return True
+        return [], []
+    need = set(phases.permission_union(role)[0])
     have = set(scopes)
-    for scope in list(have):
-        have |= _IMPLIED.get(scope, set())
-    return set(phases.permission_union(role)[0]) <= have
+    return sorted(need - have), sorted(have - need)
+
+
+def scopes_match(role, scopes):
+    """True when a classic token holds exactly the scopes that the policy table needs of `role` (an unknown set is not judged)."""
+    return not any(scope_findings(role, scopes))
+
+
+def _count(core, key):
+    """An integer of the rate-limit block, 0 when the block or the key is absent or not an integer (a bool is not one)."""
+    value = core.get(key) if isinstance(core, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def preflight(client, typed, production, retyped_owner, record):
@@ -74,14 +87,19 @@ def _run(client, typed, production, retyped_owner, record, result):
     record("S0.3", True, {})
     guards.g4_owner(result.users["owner"], typed["owner"], retyped_owner)
     record("S0.4", True, {"owner_type": "User"})
-    covered = {role: scopes_cover(role, result.scopes[role]) for role in table.ROLES}
-    record("S0.5", all(covered.values()), {"scopes": {role: ("unknown" if s == "unknown" else s) for role, s in result.scopes.items()}})
+    findings = {role: scope_findings(role, result.scopes[role]) for role in table.ROLES}
+    record("S0.5", not any(missing or extra for missing, extra in findings.values()), {
+        "scopes": {role: ("unknown" if s == "unknown" else s) for role, s in result.scopes.items()},
+        "missing": {role: missing for role, (missing, _) in findings.items() if missing},
+        "extra": {role: extra for role, (_, extra) in findings.items() if extra},
+    })
     rate = client.request("owner", "GET", "/rate_limit").body
     core = (rate.get("resources") or {}).get("core") if isinstance(rate, dict) else None
-    result.remaining = core.get("remaining", 0) if isinstance(core, dict) and isinstance(core.get("remaining"), int) else 0
+    result.remaining = _count(core, "remaining")
+    limit = _count(core, "limit")
     result.reset = str(core.get("reset", "")) if isinstance(core, dict) else ""
     need = plan.api_budget()
-    record("S0.6", result.remaining >= need, {"remaining": result.remaining, "needed": need, "reset": result.reset})
+    record("S0.6", result.remaining >= need, {"remaining": result.remaining, "limit": limit, "needed": need, "reset": result.reset})
     repos = client.request("owner", "GET", "/user/repos?affiliation=owner&sort=created&direction=desc&per_page=100").body
     invitations = {role: client.request(role, "GET", "/user/repository_invitations").body for role in ("approver", "machine")}
     invitations = {role: body if isinstance(body, list) else [{}] for role, body in invitations.items()}
