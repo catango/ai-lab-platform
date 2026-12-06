@@ -7,6 +7,7 @@ that reads a repository must name it in the variables `owner` and `name` (`kind`
 to its exact text, the exact set of its variables, and the shape of their values: the repository of such a call is fixed by the earlier read of this
 run's own PR, which the client cannot check.
 """
+import math
 import re
 
 TEMPLATE_THREADS = (
@@ -87,3 +88,30 @@ def violation(body, owner, run):
         if not isinstance(value, str) or (key != "body" and not _NODE_ID.fullmatch(value)) or len(value) > MAX_BODY:
             return "G-5", "a variable of the document does not have the shape of an ID or a text"
     return None
+
+
+# -- the cost of a document in points (CR-39 design 17.3)
+_FIELD = re.compile(r"(\w+)\s*(\((?:[^()]|\([^()]*\))*\))?\s*\{|\}")
+_PAGE = re.compile(r"\b(?:first|last)\s*:\s*([0-9]+)")
+
+
+def cost(document):
+    """GitHub's formula as design 17.3 reads it: the requests that the connections of the document need (a connection with `first` or `last` costs
+    one request for each node of its parent, and every parent returns the most it can), divided by 100, rounded up, at least 1. A mutation or a
+    query without a connection costs 1. Computed from the text, so a changed document changes its cost."""
+    multiplier, stack, requests = 1, [1], 0
+    for found in _FIELD.finditer(document):
+        if found.group(0) == "}":
+            stack.pop()
+            multiplier = stack[-1]
+            continue
+        page = _PAGE.search(found.group(2) or "")
+        if page:
+            requests += multiplier
+            multiplier *= int(page.group(1))
+        stack.append(multiplier)
+    return max(1, math.ceil(requests / 100))
+
+
+# What each GraphQL step of the phase table sends, by the name of the document above (the template script forms and the engine's own step).
+FORM_DOCUMENT = {"checkpoint-ready": "TEMPLATE_READY", "threads-list": "TEMPLATE_THREADS", "threads-reply": "TEMPLATE_REPLY"}

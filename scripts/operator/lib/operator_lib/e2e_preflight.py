@@ -1,4 +1,4 @@
-"""Phase S0 of the end-to-end run (CR-39 design 15.7, plan row 11): the reads and the guards G-1 to G-4, G-8, and G-9 over a policy client.
+"""Phase S0 of the end-to-end run (CR-39 design 15.7 and 17.6, plan rows 11 and 20): the reads and the guards G-1 to G-4, G-8, and G-9 over a policy client.
 
 `preflight` makes only GET calls (it works with a read-only client, mode `--preflight`), records one result per assertion S0.1 to S0.8 through
 `record(check_id, ok, facts)`, and raises `Refused` at the first guard that fails, before any write. The users that it reads stay in memory:
@@ -18,8 +18,9 @@ _GUARD_CHECK = {"G-1": "S0.1", "G-2": "S0.2", "G-3": "S0.3", "G-4": "S0.4", "G-8
 class Preflight:
     users: dict = field(default_factory=dict, repr=False)
     scopes: dict = field(default_factory=dict)
-    remaining: int = 0
+    remaining: int = 0          # the owner's `core` remaining (the report's `rate_limit_start`)
     reset: str = ""
+    rate: dict = field(default_factory=dict)    # "owner", "approver", "machine", "machine graphql" -> role, resource, limit, remaining, needed, reset
     leftovers: int = 0
     invitations: dict = field(default_factory=dict)
 
@@ -67,16 +68,51 @@ def scopes_match(role, scopes):
     return not (any(scope_findings(role, scopes)) or not_classic(role, scopes))
 
 
-def _count(core, key):
-    """An integer of the rate-limit block, 0 when the block or the key is absent or not an integer (a bool is not one)."""
-    value = core.get(key) if isinstance(core, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+def _count(block, key):
+    """An integer of a rate-limit block, or None when the block or the key is absent or not an integer (a bool is not one)."""
+    value = block.get(key) if isinstance(block, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def preflight(client, typed, production, retyped_owner, record):
+def rate_limits(client, non_text):
+    """S0.6 (design 17.6): each role reads its own `GET /rate_limit` (not counted against the primary limit), and every role and resource is held
+    against its `needed` of the budget table. Returns ({label: facts}, refusal text or None). The facts of a line are `role`, `resource`, `limit`,
+    `remaining`, `needed`, `reset` (the time at which the window resets, as the response gives it); a value that is missing or not an integer is None."""
+    facts, unreadable, below, short = {}, [], [], []
+    resources = {}
+    for role in table.ROLES:
+        body = client.request(role, "GET", "/rate_limit").body
+        found = body.get("resources") if isinstance(body, dict) else None
+        resources[role] = found if isinstance(found, dict) else {}
+    for row in plan.budget(non_text):
+        block = resources[row.role].get(row.resource)
+        limit, remaining = _count(block, "limit"), _count(block, "remaining")
+        reset = block.get("reset") if isinstance(block, dict) else None
+        reset = str(reset) if isinstance(reset, (int, str)) and not isinstance(reset, bool) else ""
+        label = row.label
+        facts[label] = {"role": row.role, "resource": row.resource, "limit": limit, "remaining": remaining, "needed": row.needed, "reset": reset}
+        if not limit or not remaining:     # missing, not an integer, or zero: no judgement is possible, and it is not "no limit"
+            unreadable.append(label)
+        elif limit < row.needed:
+            below.append(label)
+        elif remaining < row.needed:
+            short.append((label, reset))
+    reasons = []
+    if unreadable:
+        reasons.append("no judgement possible: limit or remaining is missing, not an integer, or zero for " + ", ".join(unreadable))
+    if below:
+        reasons.append("limit below the budget: waiting does not help (" + ", ".join(below) + ")")
+    if short:
+        # the latest reset is the time to wait for; resets are Unix times (digits), anything else sorts first
+        latest = max((reset for _, reset in short), key=lambda value: (value.isdigit(), int(value) if value.isdigit() else 0))
+        reasons.append("wait for the reset: until " + (latest or "unknown") + " (" + ", ".join(label for label, _ in short) + ")")
+    return facts, ("; ".join(reasons) or None)
+
+
+def preflight(client, typed, production, retyped_owner, record, non_text=0):
     result = Preflight()
     try:
-        _run(client, typed, production, retyped_owner, record, result)
+        _run(client, typed, production, retyped_owner, record, result, non_text)
     except guards.Refused as refused:
         check = _GUARD_CHECK.get(refused.code)
         if check:
@@ -85,7 +121,7 @@ def preflight(client, typed, production, retyped_owner, record):
     return result
 
 
-def _run(client, typed, production, retyped_owner, record, result):
+def _run(client, typed, production, retyped_owner, record, result, non_text):
     guards.g1_typed_logins(typed, production)
     record("S0.1", True, {})
     replies = {role: _user(client, role) for role in table.ROLES}
@@ -105,14 +141,14 @@ def _run(client, typed, production, retyped_owner, record, result):
         "extra": {role: extra for role, (_, extra) in findings.items() if extra},
         "not_classic": fine_grained,
     })
-    rate = client.request("owner", "GET", "/rate_limit").body
-    core = (rate.get("resources") or {}).get("core") if isinstance(rate, dict) else None
-    result.remaining = _count(core, "remaining")
-    limit = _count(core, "limit")
-    result.reset = str(core.get("reset", "")) if isinstance(core, dict) else ""
-    need = plan.api_budget()
-    record("S0.6", result.remaining >= need, {"remaining": result.remaining, "limit": limit, "needed": need, "reset": result.reset})
-    repos = client.request("owner", "GET", "/user/repos?affiliation=owner&sort=created&direction=desc&per_page=100").body
+    result.rate, refusal = rate_limits(client, non_text)
+    result.remaining, result.reset = result.rate["owner"]["remaining"] or 0, result.rate["owner"]["reset"]
+    record("S0.6", refusal is None, {**result.rate, **({"refusal": refusal} if refusal else {})})
+    if refusal:   # before any write, in --preflight and in --apply; nothing is called afterwards
+        raise guards.Refused("S0.6", refusal)
+    repos = client.request("approver", "GET", f"/users/{typed['owner']}/repos?per_page=100").body   # C-2: the public list, read by the approver
+    if isinstance(repos, list) and len(repos) >= 100:
+        raise guards.Refused("G-8", "the owner's public list is a full page: it cannot show that no e2e- repository exists")
     invitations = {role: client.request(role, "GET", "/user/repository_invitations").body for role in ("approver", "machine")}
     invitations = {role: body if isinstance(body, list) else [{}] for role, body in invitations.items()}
     result.invitations = {role: len(body) for role, body in invitations.items()}

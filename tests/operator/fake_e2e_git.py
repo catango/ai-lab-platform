@@ -22,6 +22,27 @@ def fake_sha(*parts):
     return hashlib.sha1("\0".join(str(p) for p in parts).encode()).hexdigest()  # noqa: S324
 
 
+def git_tree_sha(flat):
+    """The id that git gives the tree of `flat` ({path: {mode, sha}}): nested trees, entries sorted as git sorts them (a directory as its name and
+    a slash), so the fake answers the id that GitHub answers for the same files (design 17.4, C-5)."""
+    root = {}
+    for path, entry in flat.items():
+        *folders, name = path.split("/")
+        node = root
+        for folder in folders:
+            node = node.setdefault(folder, {})
+        node[name] = (entry["mode"], entry["sha"])
+
+    def build(node):
+        rows = []
+        for name, value in node.items():
+            rows.append((name + "/", b"40000", name, bytes.fromhex(build(value))) if isinstance(value, dict)
+                        else (name, value[0].encode(), name, bytes.fromhex(value[1])))
+        body = b"".join(mode + b" " + name.encode() + b"\0" + raw for _, mode, name, raw in sorted(rows, key=lambda row: row[0].encode()))
+        return hashlib.sha1(b"tree %d\0" % len(body) + body).hexdigest()  # noqa: S324
+    return build(root)
+
+
 def merge(into, extra):
     for key, value in extra.items():
         if isinstance(value, dict) and isinstance(into.get(key), dict):
@@ -54,7 +75,7 @@ class GitRoutes:
 
     def make_tree(self, repo, flat):
         """Store a flat tree {path: {mode, type, sha}}; the tree's name is a function of its content."""
-        tree = fake_sha("tree", sorted((p, e["mode"], e["sha"]) for p, e in flat.items()))
+        tree = git_tree_sha(flat)
         repo["trees"][tree] = {p: dict(e) for p, e in flat.items()}
         return tree
 
@@ -116,7 +137,8 @@ class GitRoutes:
         flat = {p: dict(e) for p, e in (repo["trees"][base] if base else {}).items()}
         for entry in body["tree"]:
             if "content" in entry:
-                sha = self.put_blob(repo, entry["content"].encode())
+                altered = entry["content"] + " " if self.b.get("alter_blob") and entry["path"] == "README.md" else entry["content"]   # a server that changes a file
+                sha = self.put_blob(repo, altered.encode())
             elif entry.get("sha") in repo["blobs"]:
                 sha = entry["sha"]
             else:
@@ -130,7 +152,8 @@ class GitRoutes:
             return 404, {"message": "Not Found"}
         if body["tree"] not in repo["trees"] or any(p not in repo["commits"] for p in body.get("parents", [])):
             return 422, {"message": "unknown tree or parent"}
-        return 201, {"sha": self.make_commit(repo, body["tree"], body.get("parents", []), body["message"], login)}
+        sha = self.make_commit(repo, body["tree"], body.get("parents", []), body["message"], login)
+        return 201, {"sha": sha, "tree": {"sha": body["tree"]}, "parents": [{"sha": p} for p in body.get("parents", [])]}
 
     def r_new_ref(self, login, g, body, q):
         repo = self.repo(g)
@@ -181,7 +204,8 @@ class GitRoutes:
         if not head:
             return 409, {"message": "Git Repository is empty."}
         count = int((q.get("per_page") or ["30"])[0])
-        return 200, [{"sha": s, "commit": {"message": repo["commits"][s]["message"]}} for s in self.history(repo, head)[:count]]
+        return 200, [{"sha": s, "commit": {"message": repo["commits"][s]["message"], "tree": {"sha": repo["commits"][s]["tree"]}},
+                      "parents": [{"sha": p} for p in repo["commits"][s]["parents"]]} for s in self.history(repo, head)[:count]]
 
     def r_generate(self, login, g, body, q):
         template = self.repo(g)
@@ -191,7 +215,10 @@ class GitRoutes:
             return 422, {"message": "name already exists on this account"}
         repo = self.new_repo(login, body["name"], private=bool(body.get("private", False)), ready_polls=int(self.b.get("generate_polls", 1)))
         source = self.head(template)
-        self.push(repo, repo["default_branch"], self.files_of(template, source), "Initial commit", None, self.modes_of(template, source), author="github")
+        files = self.files_of(template, source)
+        if self.b.get("generate_differs"):
+            files["extra.txt"] = b"not in the copy\n"
+        self.push(repo, repo["default_branch"], files, "Initial commit", None, self.modes_of(template, source), author="github")
         return 201, self.repo_json(repo)
 
     # -- settings

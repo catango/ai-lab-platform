@@ -10,9 +10,11 @@ DESIGN_FINE = {"Actions": "write", "Administration": "write", "Contents": "write
 
 class Table(unittest.TestCase):
     def test_every_rest_step_has_a_rule_and_every_rule_is_used(self):
+        """A rule is used by a step of the phases or by one of the owner's modes (`--facts`, `--cleanup`: `MODE_KEYS`), and a mode rule exists."""
         used = phases.rest_keys()
         self.assertEqual(used - set(table.BY_KEY), set(), "a step without a table entry")
-        self.assertEqual(set(table.BY_KEY) - used, set(), "a table entry that no step uses: the table is wider than the plan")
+        self.assertEqual(phases.MODE_KEYS - set(table.BY_KEY), set(), "a mode rule that the table does not hold")
+        self.assertEqual(set(table.BY_KEY) - used - phases.MODE_KEYS, set(), "a table entry that no step and no mode uses: the table is wider than the plan")
 
     def test_rules_are_closed(self):
         with self.assertRaises(ValueError):
@@ -55,6 +57,44 @@ class Permissions(unittest.TestCase):
 
     def test_a_git_push_needs_the_workflow_scope(self):
         self.assertTrue(any(s.tag == "gitpush" and s.role == "machine" for s in phases.git_ops()))
+
+
+NEW_ROWS = (("approver", "GET", "/users/{owner}/repos"), ("approver", "GET", "/rate_limit"), ("machine", "GET", "/rate_limit"),
+            ("approver", "GET", "/repos/{owner}/{run}/commits"), ("machine", "GET", "/repos/{owner}/{tpl}"))
+
+
+class PermissionUnionDoesNotGrow(unittest.TestCase):
+    """T-52 (design 17.4, policy table): the five new rows carry the tag `meta` only, and the permission union per token is the one that the table
+    gave before them. Both unions are read from the code: the table without the five rows, and the table as it is."""
+
+    def union_of(self, rules, role):
+        """(classic scopes, fine-grained permissions) that the tags of the rules of `role` and the git operations of the phases need."""
+        tags = {t for rule in rules if rule.role == role for t in rule.tags if t != "broker"} | {s.tag for s in phases.git_ops() if s.role == role}
+        classic, fine = set(), {}
+        for tag in tags:
+            scopes, perms = table.PERMISSIONS[tag]
+            classic.update(scopes)
+            for name, level in perms.items():
+                if level == "write" or fine.get(name) != "write":
+                    fine[name] = level
+        return sorted(classic), dict(sorted(fine.items()))
+
+    def test_the_new_rows_carry_only_the_tag_meta(self):
+        for key in NEW_ROWS:
+            self.assertEqual(table.BY_KEY[key].tags, ("meta",), key)
+
+    def test_the_union_per_token_is_the_one_of_the_table_without_the_new_rows(self):
+        before = [rule for rule in table.RULES if rule.key not in NEW_ROWS]
+        for role in table.ROLES:
+            self.assertEqual(self.union_of(table.RULES, role), self.union_of(before, role), role)
+            classic, fine = phases.permission_union(role)    # what the dry run prints and the runbook's token table repeats
+            want_classic, want_fine = self.union_of(before, role)
+            self.assertEqual((classic, fine), (want_classic, want_fine if table.TOKEN_TYPE[role] == "fine-grained" else {}), role)
+
+    def test_mutation_check_a_new_row_with_a_wider_tag_grows_the_union(self):
+        wider = [rule if rule.key != ("approver", "GET", "/users/{owner}/repos") else table.Rule(*rule.key, ("repo",)) for rule in table.RULES]
+        before = [rule for rule in table.RULES if rule.key not in NEW_ROWS]
+        self.assertNotEqual(self.union_of(wider, "approver"), self.union_of(before, "approver"))
 
 
 class Phases(unittest.TestCase):

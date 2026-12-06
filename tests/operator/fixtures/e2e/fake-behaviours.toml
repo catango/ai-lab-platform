@@ -22,6 +22,22 @@ invitation_never = "machine"
 [rate-limit]
 rate_limit_after = 30
 
+# The check runs of the approver's polls never complete (a poll site stops at its cap).
+[checks-never]
+checks_never = true
+
+# A server that stores a file of the copy differently from what was sent (the tree id of the echo is not the local one).
+[alter-blob]
+alter_blob = true
+
+# The generated repository holds a file that the copy does not have.
+[generate-differs]
+generate_differs = true
+
+# The approver's read of the repository says that it can administer it (not the write role).
+[approver-admin]
+approver_admin = true
+
 # GitHub refuses the machine account's edit of the approver's review comment.
 [edit-refused]
 edit_refused = true

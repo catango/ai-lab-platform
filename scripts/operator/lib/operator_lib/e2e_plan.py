@@ -5,12 +5,16 @@ operations, the template scripts with their arguments (and the REST calls they m
 then the totals, the permission union per token, the new-token links of the classic tokens, and the closing line. The printer calls nothing and writes nothing.
 """
 import re
+from dataclasses import dataclass
 from urllib.parse import quote
 
+from . import e2e_graphql as graphql
 from . import e2e_phases as phases
 from . import e2e_scenario as scenario_lib
 from . import e2e_table as table
 
+# The limit that the budget assumes for every role (design 17.3): the limits of the approver and the machine account are not known.
+LIMIT_ASSUMED, FLOOR, GRAPHQL_LIMIT = 60, 5, 5000
 CLOSING = "dry run: nothing was called and nothing was written. Run again with --apply."
 TOKENS = {"owner": "TE-O", "approver": "TE-A", "machine": "TE-M"}
 # GitHub's page for a new classic token; the host and the path are fixed. The query only pre-ticks (`scopes`) and pre-names (`description`).
@@ -39,7 +43,8 @@ def show_args(form):
 
 def _rest_line(phase_id, step, indent="would"):
     note = f"  ({step.note})" if step.note else ""
-    count = f"  [x{step.times}]" if step.times > 1 else ""
+    count = f"  [x{step.times}, cap {step.cap}]" if step.cap else (f"  [x{step.times}]" if step.times != 1 else "")
+    count += "  [not counted]" if not step.counted else ""
     return f"{indent}: {phase_id} {step.role} {step.method} {show_template(step.template)}{count}{note}"
 
 
@@ -80,23 +85,112 @@ def link_lines():
     return lines
 
 
-def totals():
-    """Counts of the plan: calls per role (each step with its multiplicity), git operations, scripts, assertions, and the API budget."""
-    per_role = {}
-    budget = 0
-    for step in phases.all_rest():
-        per_role[step.role] = per_role.get(step.role, 0) + step.times
-        if step.role != "anon":
-            budget += step.times
-    return {"calls": per_role, "git": len(phases.git_ops()), "scripts": len(phases.scripts()), "assertions": len(phases.CHECKS), "budget": budget}
+@dataclass(frozen=True)
+class Budget:
+    """One row of the budget table of design 17.3: a role and a resource (`core` calls, or the machine's `graphql` points)."""
+    role: str
+    resource: str
+    per_phase: dict
+    planned: int
+    poll_reserve: int
+    resend_reserve: int
+    preflight: int
+    limit_assumed: int
+
+    @property
+    def needed(self):
+        return self.planned + self.poll_reserve + self.resend_reserve
+
+    @property
+    def total(self):
+        return self.needed + self.preflight
+
+    @property
+    def spare(self):
+        return self.limit_assumed - self.total
+
+    @property
+    def label(self):
+        return self.role if self.role != "machine" else f"machine {self.resource}"
 
 
-def api_budget():
-    """The number of token-authenticated calls that the plan expects, plus a margin of 50 percent: what S0 needs `remaining` to cover."""
-    return -(-totals()["budget"] * 3 // 2)
+def _is_graphql(step):
+    return step.template == "/graphql"
 
 
-def plan_lines(scenario):
+def document_points(step):
+    """The points of one call of a GraphQL step, computed from the text of the document that it sends (e2e_graphql.cost)."""
+    return graphql.cost(getattr(graphql, step.document))
+
+
+def budget(non_text=0):
+    """The budget table of design 17.3, per role, from the phase table: the owner's S1 includes one call per non-text file of the clone, a poll
+    reserve is the sum of `cap - planned`, a resend reserve is one per phase in which the role makes calls, and a call with `counted=False`
+    (`GET /rate_limit`) is counted for no role. The machine's GraphQL calls are a row of their own, in points."""
+    rows = []
+    for role in table.ROLES:
+        per_phase, poll, preflight = {}, 0, 0
+        for phase_id, step in phases.all_steps():
+            if step.role != role or _is_graphql(step) or not step.counted:
+                continue
+            count = step.times + (non_text if step.per_file else 0)
+            per_phase[phase_id] = per_phase.get(phase_id, 0) + count
+            poll += step.cap - step.times if step.cap else 0
+            preflight += count if phase_id == "S0" else 0
+        per_phase = {k: v for k, v in per_phase.items() if v}
+        rows.append(Budget(role, "core", per_phase, sum(per_phase.values()), poll, len(per_phase), preflight, LIMIT_ASSUMED))
+    points = {}
+    for phase_id, step in phases.all_steps():
+        if _is_graphql(step):
+            points[phase_id] = points.get(phase_id, 0) + step.times * document_points(step)
+    rows.append(Budget("machine", "graphql", points, sum(points.values()), 0, 0, 0, GRAPHQL_LIMIT))
+    return rows
+
+
+def needed(role, resource="core", non_text=0):
+    return next(row.needed for row in budget(non_text) if row.role == role and row.resource == resource)
+
+
+def totals(non_text=0):
+    """Counts of the plan: the calls of each role that count against its primary limit (the owner's with the non-text files, no `GET /rate_limit`),
+    the machine's GraphQL queries, the anonymous calls, git operations, scripts, and assertions."""
+    calls, queries, anon = {}, 0, 0
+    for _, step in phases.all_steps():
+        if _is_graphql(step):
+            queries += step.times
+        elif step.role == "anon":
+            anon += step.times
+        elif step.counted:
+            calls[step.role] = calls.get(step.role, 0) + step.times + (non_text if step.per_file else 0)
+    return {"calls": calls, "graphql": queries, "anon": anon, "git": len(phases.git_ops()), "scripts": len(phases.scripts()),
+            "assertions": len(phases.CHECKS)}
+
+
+def poll_sites():
+    """[(step, phase id)] of the poll sites of the table (RL-2): the steps with a cap."""
+    return [(step, phase_id) for phase_id, step in phases.all_steps() if step.cap]
+
+
+def budget_lines(non_text):
+    lines = ["api budget per role (design 17.3; a call counts against the account's primary limit; GET /rate_limit is counted for no role):"]
+    for row in budget(non_text):
+        parts = ", ".join(f"{phase} {count}" for phase, count in row.per_phase.items())
+        unit = "points" if row.resource == "graphql" else "calls"
+        lines.append(f"  {row.label} ({unit}): {parts}; planned {row.planned}; poll reserve {row.poll_reserve}; resend reserve {row.resend_reserve}; "
+                     f"needed {row.needed}; one preflight {row.preflight}; total {row.total}; limit assumed {row.limit_assumed}; spare {row.spare}")
+    lines.append(f"  the owner's S1 includes {non_text} call(s) for files of the template clone that are not text (one each, S1.blob)")
+    lines.append(f"  floor: needed plus one preflight plus {FLOOR} must not exceed the limit assumed")
+    lines.append("graphql documents of the machine (points: the requests of the connections, divided by 100, rounded up, at least 1):")
+    for _, step in phases.all_steps():
+        if _is_graphql(step):
+            lines.append(f"  {step.sid} {step.document}: {document_points(step)} point(s) x {step.times}")
+    lines.append("poll sites (rounds planned, cap, seconds before each round; at the cap the site fails with `not ready within <cap> polls`):")
+    for step, _ in poll_sites():
+        lines.append(f"  {step.sid} {step.role}: planned {step.times}, cap {step.cap}, delays {' '.join(str(d) for d in step.delays)}")
+    return lines
+
+
+def plan_lines(scenario, non_text=0):
     lines = ["== end-to-end run: plan (dry run) =="]
     forms = {form["id"]: form for form in scenario["form"]}
     for phase in phases.PHASES:
@@ -115,17 +209,18 @@ def plan_lines(scenario):
                 lines.append(f"would: {phase.id} {step.role} script {forms[step.form]['script']} {show_args(forms[step.form])}")
                 lines.extend(_rest_line(phase.id, call, indent="      via broker") for call in step.calls)
         lines.extend(f"  assert {check.id}: {check.text}" for check in phase.checks)
-    total = totals()
+    total = totals(non_text)
     lines.append("totals:")
-    lines.append("  calls per role: " + ", ".join(f"{role} {total['calls'].get(role, 0)}" for role in (*table.ROLES, "anon")))
+    lines.append("  calls per role: " + ", ".join(f"{role} {total['calls'].get(role, 0)}" for role in table.ROLES)
+                 + f", anon {total['anon']}; graphql queries of the machine {total['graphql']}")
     lines.append(f"  git operations: {total['git']}; template scripts: {total['scripts']}; assertions: {total['assertions']}")
-    lines.append(f"  expected API budget: {total['budget']} authenticated calls (and one per file that is not text); S0 needs {api_budget()}")
+    lines.extend(budget_lines(non_text))
     lines.extend(permission_lines())
     lines.extend(link_lines())
     lines.append(CLOSING)
     return lines
 
 
-def render(scenario):
+def render(scenario, non_text=0):
     scenario_lib.validate(scenario)
-    return "\n".join(plan_lines(scenario)) + "\n"
+    return "\n".join(plan_lines(scenario, non_text)) + "\n"

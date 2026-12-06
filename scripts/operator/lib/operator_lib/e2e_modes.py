@@ -188,6 +188,7 @@ def run_cleanup(prefix, apply, *, production, input_fn, getpass_fn, opener):
                 or confirm.typed("Retype the owner login: ", input_fn) != login:
             return [*lines, "declined: nothing was deleted"], exitcodes.FAILED
         failed = 0
+        client.forget_topics()   # the reads of the listing are not the read before a deletion: each one reads its topic again (G-6)
         for name in matches:
             reply = client.request("owner", "DELETE", f"/repos/{login}/{name}")
             gone = reply.status == 204

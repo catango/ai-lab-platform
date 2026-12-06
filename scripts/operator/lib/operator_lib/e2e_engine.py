@@ -9,7 +9,6 @@ socket, or reads a token: the policy client does the calls, the caller supplies 
 S0 is `e2e_preflight`; S5 to S10 are `e2e_engine_pr`; this module holds the loop, the repository phases S1 to S4, and the cleanup S11.
 """
 import base64
-import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -21,6 +20,7 @@ from . import e2e_preflight as preflight
 from . import e2e_report as report_lib
 from . import e2e_scenario as scenario_lib
 from . import e2e_table as table
+from . import e2e_template as template_lib
 from . import githubstate
 from .e2e_engine_pr import PullPhases, StepFailed
 
@@ -64,10 +64,9 @@ class Config:
     config_path: str = "run-config.toml"
     desired_state_path: str = ""
     sleep: object = lambda seconds: None
-    polls: int = 60
-    interval: float = 5.0
     tool: dict = field(default_factory=dict)
     gate_arches: tuple = ("amd64",)   # the legs of ci.yml are named quality-gate-<arch>
+    non_text: int = 0                 # the files of the template clone that are not text: one S1.blob call each (the owner's S0.6 `needed`)
 
 
 UNSUPPORTED_STATUS = (403, 422)
@@ -83,18 +82,6 @@ def diff_group(key):
     return key
 
 
-def blob_sha(data):
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (a git object name, not a security hash)
-
-
-def _text(data):
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    return None if "\0" in text else text
-
-
 class Engine(PullPhases):
     def __init__(self, cfg, client, recorder, identities):
         self.cfg, self.client, self.rec, self.ids = cfg, client, recorder, identities
@@ -102,6 +89,7 @@ class Engine(PullPhases):
         self.run_name, self.tpl_name = self.scope.run, self.scope.tpl
         self.created, self.broken, self.state = set(), set(), {}
         self.stop = False
+        self.budget_refused = False   # S0.6 refused the run: nothing was created and nothing is called afterwards (design 17.6)
         self.interrupted = False
         self.pre = None
         self.scenario = cfg.scenario
@@ -142,6 +130,7 @@ class Engine(PullPhases):
                 if isinstance(error, pol.RateLimited):
                     self.stop = True
             except preflight.guards.Refused as refused:
+                self.budget_refused = refused.code == "S0.6"
                 self.skip_rest(phase, f"refused ({refused.code})")
                 self.broken.add(phase.id)
                 self.stop = True
@@ -181,17 +170,16 @@ class Engine(PullPhases):
             raise StepFailed(f"{sid}: HTTP {reply.status}")
         return reply
 
-    def sleep(self):
-        self.cfg.sleep(self.cfg.interval)
-
-    def poll(self, attempt, what):
-        """Call `attempt()` until it returns a truthy value, at most `polls` times; raise StepFailed when it never does."""
-        for count in range(self.cfg.polls):
+    def poll(self, sid, attempt):
+        """Call `attempt()` until it returns a truthy value at the poll site `sid` of the phase table (RL-1, RL-2): the first round is made after the
+        first delay, the delays grow, and the site stops at its cap with `not ready within <cap> polls`. Returns (what it found, rounds made)."""
+        step = phases.STEPS[sid]
+        for count, delay in enumerate(step.delays, start=1):
+            self.cfg.sleep(delay)
             found = attempt()
             if found:
-                return found, count + 1
-            self.sleep()
-        raise StepFailed(f"{what}: did not happen in time")
+                return found, count
+        raise StepFailed(f"{sid}: not ready within {step.cap} polls")
 
     def values(self, **extra):
         users = {"version": self.scenario["copy"]["first_version"], "owner": self.scope.owner, "approver_login": self.cfg.typed["approver"],
@@ -242,9 +230,17 @@ class Engine(PullPhases):
     def s0(self):
         def record(check_id, ok, facts):
             self.rec.record(check_id, "pass" if ok else "fail", facts, error=None if ok else "the assertion did not hold")
-        self.pre = preflight.preflight(self.client, self.cfg.typed, self.cfg.production, self.cfg.retyped_owner, record)
+        self.pre = preflight.preflight(self.client, self.cfg.typed, self.cfg.production, self.cfg.retyped_owner, record, self.cfg.non_text)
         self.ids.ids = {role: user["id"] for role, user in self.pre.users.items()}
         self.rec.note("S0", "leftover_repositories", self.pre.leftovers)
+
+    def public_list(self, sid):
+        """The owner's public repositories, read by another account (C-2, C-18). A full page of 100 could hide an `e2e-` repository on the next
+        page, so it fails closed."""
+        listed = self.call(sid, query="?per_page=100").body
+        if not isinstance(listed, list) or len(listed) >= 100:
+            raise StepFailed(f"{sid}: the list is full or not a list, so it cannot show that no e2e- repository exists")
+        return listed
 
     # -- S1
     def s1(self):
@@ -253,7 +249,8 @@ class Engine(PullPhases):
         content = {p: b for p, (m, b) in files.items()}
         edited = scenario_lib.apply_edits(content, scenario["copy"]["edit"], self.values())
         modes = {p: m for p, (m, b) in files.items()}
-        expected = {p: (modes[p], blob_sha(b)) for p, b in content.items()}
+        expected = {p: (modes[p], template_lib.blob_id(b)) for p, b in content.items()}
+        local_tree = template_lib.tree_id(expected)  # C-5: the id that the tree of the copy must have, computed here with git
         self.state.update(copy_files=content, copy_modes=modes, copy_expected=expected)
         repo = self.call("S1.create", body={"name": self.tpl_name, "auto_init": True, "private": False}).body
         self.created.add(self.tpl_name)
@@ -261,38 +258,40 @@ class Engine(PullPhases):
         if not isinstance(default, str):
             raise StepFailed("S1.create: no default branch")
         self.state["default_branch"] = default
-        topics = self.call("S1.topics", body={"names": [pol.TOPIC]})
+        self.call("S1.topics", body={"names": [pol.TOPIC]})
         actions = self.call("S1.actions", body={"enabled": False})
         entries = []
         for path, data in sorted(content.items()):
-            text = _text(data)
+            text = template_lib.as_text(data)
             if text is None:
                 sha = self.call("S1.blob", body={"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}).body["sha"]
                 entries.append({"path": path, "mode": modes[path], "type": "blob", "sha": sha})
             else:
                 entries.append({"path": path, "mode": modes[path], "type": "blob", "content": text})
         tree = self.call("S1.tree", body={"tree": entries}).body["sha"]
-        commit = self.call("S1.commit", body={"message": f"Release {first} of the end-to-end copy", "tree": tree, "parents": []}).body["sha"]
-        self.call("S1.ref", ref=default, body={"sha": commit, "force": True})
+        made = self.call("S1.commit", body={"message": f"Release {first} of the end-to-end copy", "tree": tree, "parents": []}).body
+        commit = made["sha"]
+        moved = self.call("S1.ref", ref=default, body={"sha": commit, "force": True}).body
         tag = f"v{first}"
-        self.call("S1.tag", body={"ref": f"refs/tags/{tag}", "sha": commit})
+        tagged = self.call("S1.tag", body={"ref": f"refs/tags/{tag}", "sha": commit}).body
         self.call("S1.template", body={"is_template": True})
         self.state.update(copy_tree=tree, copy_commit=commit, first_tag=tag, tags=[tag])
         shown = self.call("S1.read.repo").body
-        commits = self.call("S1.read.commits", query="?per_page=2").body
-        read = self.call("S1.read.tree", ref=default, query="?recursive=1").body
-        ref = self.call("S1.read.tag", ref=tag).body
-        got = {e["path"]: (e["mode"], e["sha"]) for e in read.get("tree", []) if e.get("type") == "blob"}
-        self.state["tpl_paths"] = {p: s for p, (m, s) in got.items()}
+        extra = missing = differ = []
+        if tree != local_tree:  # the one diagnostic read (C-5): which files differ; the reserve pays for the call
+            read = self.call("S1.diag.tree", ref=default, query="?recursive=1").body
+            got = {e["path"]: (e["mode"], e["sha"]) for e in read.get("tree", []) if e.get("type") == "blob"}
+            extra, missing, differ = sorted(set(got) - set(expected)), sorted(set(expected) - set(got)), sorted(p for p in got if p in expected and got[p] != expected[p])
         self.check("S1.1", shown.get("private") is False and shown.get("is_template") is True, {"public": shown.get("private") is False,
                                                                                             "template": shown.get("is_template") is True})
-        extra, missing, differ = sorted(set(got) - set(expected)), sorted(set(expected) - set(got)), sorted(p for p in got if p in expected and got[p] != expected[p])
-        self.check("S1.2", not (extra or missing or differ), {"files": len(expected), "edited_paths": edited, "extra": len(extra), "missing": len(missing),
-                                                              "different": len(differ), "template_commit": self.cfg.template_commit})
-        self.check("S1.3", isinstance(commits, list) and len(commits) == 1, {"commits": len(commits) if isinstance(commits, list) else None})
+        self.check("S1.2", tree == local_tree and not (extra or missing or differ),
+                   {"files": len(expected), "edited_paths": edited, "tree_matches": tree == local_tree, "extra": len(extra), "missing": len(missing),
+                    "different": len(differ), "template_commit": self.cfg.template_commit})
+        # S1.3 by echoes (C-4): the commit has no parent, and the forced ref update names it, so the branch holds exactly that root commit
+        self.check("S1.3", made.get("parents") == [] and (moved.get("object") or {}).get("sha") == commit, {"parents": len(made.get("parents") or [])})
         self.check("S1.4", not self.identity_hits(content), {"identity_files": len(scenario["copy"]["identity_files"])})
-        self.check("S1.5", (ref.get("object") or {}).get("sha") == commit, {"tag_commit": commit})
-        self.check("S1.6", pol.TOPIC in (topics.body or {}).get("names", []) and actions.status == 204, {})
+        self.check("S1.5", (tagged.get("object") or {}).get("sha") == commit, {"tag_commit": commit})
+        self.check("S1.6", pol.TOPIC in shown.get("topics", []) and actions.status == 204, {})
 
     def identity_hits(self, content):
         """Identity files of the copy that still hold a production login or id (the declared edits must have replaced them)."""
@@ -306,19 +305,23 @@ class Engine(PullPhases):
 
     # -- S2
     def s2(self):
-        default, tpl_paths = self.state["default_branch"], self.state["tpl_paths"]
+        default = self.state["default_branch"]
         generated = self.call("S2.generate", body={"owner": self.scope.owner, "name": self.run_name, "private": False, "include_all_branches": False})
         self.created.add(self.run_name)
         self.call("S2.topics", body={"names": [pol.TOPIC]})
-        commits, tries = self.poll(lambda: (lambda r: r.body if r.status == 200 else None)(self.call("S2.poll", query="?per_page=2", ok="any")), "S2.poll")
+        commits, tries = self.poll("S2.poll", lambda: (lambda r: r.body if r.status == 200 else None)(self.call("S2.poll", query="?per_page=2", ok="any")))
         shown = self.call("S2.read.repo").body
-        read = self.call("S2.read.tree", ref=default, query="?recursive=1").body
         self.state["run_default"] = shown.get("default_branch", default)
         self.state["run_head"] = commits[0]["sha"]
-        got = {e["path"]: e["sha"] for e in read.get("tree", []) if e.get("type") == "blob"}
+        tree = ((commits[0].get("commit") or {}).get("tree") or {}).get("sha")
+        same = tree == self.state["copy_tree"]
+        files = None
+        if not same:  # the one diagnostic read (C-5)
+            read = self.call("S2.diag.tree", ref=self.state["run_default"], query="?recursive=1").body
+            files = len([e for e in read.get("tree", []) if e.get("type") == "blob"])
         self.check("S2.1", shown.get("private") is False and generated.status == 201, {"polls": tries})
         self.check("S2.2", isinstance(commits, list) and len(commits) == 1, {"commits": len(commits)})
-        self.check("S2.3", got == tpl_paths, {"files": len(got)})
+        self.check("S2.3", same, {"tree_matches": same, "files": files})
         self.check("S2.4", pol.TOPIC in shown.get("topics", []), {})
 
     # -- S3
@@ -327,20 +330,18 @@ class Engine(PullPhases):
         desired["rulesets"], desired["collaborator"] = [], {}
         desired["repositories"] = {self.run_name: {"is_template": False}}
         view = self.client.view("owner")
-
-        def read():
-            state = githubstate.read_state(view, self.scope.owner, self.run_name, desired, "")
-            return state, githubstate.compute_diffs(desired, self.run_name, state)
-
-        state, (diffs, _) = read()
-        if not state.reachable:
-            raise StepFailed("S3: the repository cannot be read")
-        unsupported, refused, broken = set(), 0, 0
+        # C-10: no read before the writes. Every managed group is written, as if the repository had none of the wanted values.
+        wanted = [f"settings.{k}" for k in desired["settings"]] + [f"security.{k}" for k in desired["security"]]
+        wanted += [f"actions.{k}" for k in desired["actions"]] + ["is_template"]
+        blank = githubstate.RepoState(True, {key: "\0unset" for key in wanted}, {}, "yes")
+        diffs, _ = githubstate.compute_diffs(desired, self.run_name, blank)
+        unsupported, refused, broken, accepted = set(), 0, 0, 0
         for group in dict.fromkeys(diff_group(d.key) for d in diffs):
             mine = [d for d in diffs if diff_group(d.key) == group]
-            for step in githubstate.build_steps(view, self.scope.owner, self.run_name, desired, mine, state, ""):
+            for step in githubstate.build_steps(view, self.scope.owner, self.run_name, desired, mine, blank, ""):
                 try:
                     step.apply()
+                    accepted += 1
                 except NotFound:
                     unsupported.update(d.key for d in mine)
                     refused += 1
@@ -352,19 +353,21 @@ class Engine(PullPhases):
                         broken += 1
                 except ApiError:
                     broken += 1  # a server failure or a network error is not "unsupported"
-        state2, (left, unknown) = read()
-        unreadable = sorted(k for k, v in state2.values.items() if v == githubstate.UNKNOWN)
+        state = githubstate.read_state(view, self.scope.owner, self.run_name, desired, "")
+        if not state.reachable:
+            raise StepFailed("S3: the repository cannot be read")
+        left, unknown = githubstate.compute_diffs(desired, self.run_name, state)
+        unreadable = sorted(k for k, v in state.values.items() if v == githubstate.UNKNOWN)
         failed = [d.key for d in left if d.key not in unsupported]
         self.rec.note("S3", "unsupported", sorted(set(unreadable) | unsupported))
-        self.check("S3.1", not failed, {"differences": len(failed), "applied": len(diffs) - len(unsupported), "failed_writes": broken})
+        self.check("S3.1", not failed, {"differences": len(failed), "writes_accepted": accepted, "failed_writes": broken})
         self.check("S3.2", len(unreadable) == unknown, {"unsupported": len(unreadable) + len(unsupported), "refused_writes": refused})
 
     # -- S4
     def s4(self):
         owner, run = self.scope.owner, self.run_name
         logins = {"machine": self.cfg.typed["machine"], "approver": self.cfg.typed["approver"]}
-        for role in ("machine", "approver"):
-            self.call("S4.invite", login=logins[role], body={"permission": "push"})
+        echoes = {role: self.call("S4.invite", login=logins[role], body={"permission": "push"}) for role in ("machine", "approver")}
         found, counts = {}, {}
         for role in ("machine", "approver"):
             sid = f"S4.list.{role}"
@@ -372,21 +375,28 @@ class Engine(PullPhases):
             def listed(role=role, sid=sid):
                 items = self.call(sid, ok="any").body
                 return next((i for i in items if (i.get("repository") or {}).get("full_name") == f"{owner}/{run}"), None) if isinstance(items, list) else None
-            found[role], counts[role] = self.poll(listed, sid)
+            found[role], counts[role] = self.poll(sid, listed)
         self.check("S4.1", True, {"polls": counts})
-        pending = self.call("S4.pending").body
-        invitees = {(i.get("invitee") or {}).get("login") for i in pending} if isinstance(pending, list) else set()
-        self.check("S4.2", set(logins.values()) <= invitees and all(i.get("state", "pending") == "pending" for i in pending), {"pending": len(invitees)})
+        # S4.2 (C-12): the echo of each PUT is the invitation (201, the invitee, `write`), and the invitee's own list shows the same invitation before
+        # the accept; the accept that follows is what takes it away
+        pending = all(echoes[role].status == 201 and (echoes[role].body.get("invitee") or {}).get("login") == logins[role]
+                      and echoes[role].body.get("id") == found[role].get("id") for role in logins)
+        self.check("S4.2", pending, {"pending": len(found)})
         accepted = [self.call(f"S4.accept.{role}", id=found[role]["id"], ok="any").status for role in ("machine", "approver")]
         self.check("S4.3", all(200 <= s < 300 for s in accepted), {"statuses": [pol.status_class(s) for s in accepted]})
-        permissions = [self.call("S4.permission", login=logins[role]).body.get("permission") for role in ("machine", "approver")]
-        self.check("S4.4", permissions == ["write", "write"], {"permissions": permissions})
-        visible = [self.call("S4.visible.machine", ok="any").status, self.call("S4.visible.approver", ok="any").status]
-        self.check("S4.5", visible == [200, 200], {})
+        seen = {role: self.call(f"S4.visible.{role}", ok="any") for role in ("machine", "approver")}
+        # S4.4 (C-13): the role is derived from the flags of the invitee's own read: push, and neither maintain nor admin
+        flags = {role: (reply.body or {}).get("permissions") or {} for role, reply in seen.items()}
+        write = {role: f.get("push") is True and f.get("maintain") is False and f.get("admin") is False for role, f in flags.items()}
+        self.check("S4.4", all(write.values()) and all(e.body.get("permissions") == "write" for e in echoes.values()), {"write": write})
+        self.check("S4.5", [seen["machine"].status, seen["approver"].status] == [200, 200], {})
 
     # -- S11
     def s11(self):
         """Cleanup: delete what this run created (G-6 inside the client), then read back that nothing is left."""
+        if self.budget_refused and not self.created:   # S0.6 refused before any write: there is nothing to clean, and no call is made
+            self.skip_rest(phases.BY_ID["S11"], "S0.6 refused the run before anything was created")
+            return
         leftover = []
         for name, sid in ((self.run_name, "run"), (self.tpl_name, "tpl")):
             try:
@@ -405,7 +415,7 @@ class Engine(PullPhases):
         message = "leftover: run --cleanup e2e-"
         self.check("S11.1", all(absent) and not leftover, {"deleted": sum(absent), "leftover": len(leftover)}, error=message)
         try:
-            mine = self.call("S11.list.owner", query="?affiliation=owner&sort=created&direction=desc&per_page=100").body
+            mine = self.public_list("S11.list.public")
             invitations = {role: self.call(f"S11.inv.{role}").body for role in ("approver", "machine")}
             repos = {role: self.call(f"S11.repos.{role}", query="?affiliation=collaborator&per_page=100").body for role in ("approver", "machine")}
         except FAILURES:

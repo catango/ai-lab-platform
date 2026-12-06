@@ -41,7 +41,6 @@ PINS = os.path.join(OPERATOR, "e2e-pins.toml")
 DESIRED = os.path.join(OPERATOR, "github-desired-state.toml")
 DESCRIPTION = "Run the template end to end against throwaway GitHub repositories with three test accounts (dry run by default)."
 ROLE_LABELS = {"owner": "TE-O", "approver": "TE-A", "machine": "TE-M"}
-POLLS, INTERVAL = 120, 5.0
 SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
@@ -172,12 +171,12 @@ def main(argv=None, **kwargs):
 def run(mode, args, *, environ=None, input_fn=input, getpass_fn=credentials.getpass.getpass, out=print, opener=None,
         require_release=release.require_release_commit, now=None, template_loader=template_lib.load, template_check=template_lib.verify,
         executors_factory=default_executors, engine_factory=engine_lib.Engine, remote_for=None, root=ROOT, pins_path=PINS, desired_path=DESIRED,
-        broker_parent=None, sleep=time.sleep, polls=POLLS, interval=INTERVAL, new_run_id=run_id_new):
+        broker_parent=None, sleep=time.sleep, new_run_id=run_id_new):
     name = select_mode(mode, args)
     env = SimpleNamespace(environ=os.environ if environ is None else environ, input_fn=input_fn, getpass_fn=getpass_fn, out=out, opener=opener,
                           now=now, template_loader=template_loader, template_check=template_check, executors_factory=executors_factory,
                           engine_factory=engine_factory, remote_for=remote_for, root=root, pins_path=pins_path, desired_path=desired_path,
-                          broker_parent=broker_parent, sleep=sleep, polls=polls, interval=interval, new_run_id=new_run_id)
+                          broker_parent=broker_parent, sleep=sleep, new_run_id=new_run_id)
     check = require_release(root, out=out)
     try:
         production = guards.load_production(root)
@@ -234,13 +233,22 @@ def scenario_mode(name, args, check, production, out_root, env):
     except OSError:
         out("refused: the template clone cannot be read")
         return exitcodes.FAILED
+    try:
+        files = read_tree()   # the clone's files, read once: the dry run counts the non-text ones (S1.blob), and the engine uses the same read
+        non_text = template_lib.non_text_files(files)
+    except template_lib.TemplateError as error:
+        out(f"refused: {error}")
+        return exitcodes.FAILED
+    except OSError:
+        out("refused: the template clone cannot be read")
+        return exitcodes.FAILED
     code = confirm.confirmation_code(check.commit, pins.digest, confirm.utc_date(env.now))
     if name == "dry-run":
-        out(plan.render(scenario).rstrip("\n"))
+        out(plan.render(scenario, non_text).rstrip("\n"))
         out("pin: " + ("unset (--apply is refused until plan row 14 sets it)" if pins.unset else "set, the template clone is at the pinned commit"))
         out(f"confirmation code for --apply (this release commit, this pin, today's UTC date): {code}")
         return exitcodes.OK
-    run = SimpleNamespace(name=name, check=check, pins=pins, production=production, out_root=out_root, scenario=scenario, read_tree=read_tree, code=code,
+    run = SimpleNamespace(name=name, check=check, pins=pins, production=production, out_root=out_root, scenario=scenario, read_tree=lambda: files, non_text=non_text, code=code,
                           run_id=env.new_run_id(), env=env)
     try:
         with Interrupt() as guard:
@@ -271,8 +279,9 @@ def preflight_mode(run):
     client = _client(pol.RunScope(typed["owner"], run.run_id), tokens, run.production, True, env.opener)
     results = []
     try:
-        preflight_lib.preflight(client, typed, run.production, retyped, lambda cid, ok, facts: results.append((cid, ok, facts)))
+        preflight_lib.preflight(client, typed, run.production, retyped, lambda cid, ok, facts: results.append((cid, ok, facts)), run.non_text)
     except guards.Refused as refused:
+        print_results(out, results, ids)   # the assertions that were evaluated before the refusal, S0.6 with the figures of every role
         out(f"refused: {refused}")
         return exitcodes.FAILED
     except (pol.PolicyViolation, pol.RateLimited) as error:
@@ -281,12 +290,17 @@ def preflight_mode(run):
     except Exception as error:   # noqa: BLE001 - a network or shape problem ends the mode; the message is the type only
         out(f"failed: {type(error).__name__}")
         return exitcodes.FAILED
+    print_results(out, results, ids)
+    out("preflight: nothing was changed.")
+    return exitcodes.OK if all(ok for _, ok, _ in results) else exitcodes.FAILED
+
+
+def print_results(out, results, ids):
+    """One block per assertion; a fact that is a table of its own (S0.6 per role and resource) is one line per entry, `key: name value, ...`."""
     for cid, ok, facts in results:
         out(f"{cid} {'pass' if ok else 'fail'}: {e2e_phases.CHECKS[cid].text}")
         for key, value in sorted(pseudo.clean_value(facts, ids).items()):
-            out(f"    {key}: {value}")
-    out("preflight: nothing was changed.")
-    return exitcodes.OK if all(ok for _, ok, _ in results) else exitcodes.FAILED
+            out(f"    {key}: " + ", ".join(f"{name} {item}" for name, item in value.items()) if isinstance(value, dict) else f"    {key}: {value}")
 
 
 def apply_mode(run):
@@ -311,8 +325,8 @@ def apply_mode(run):
         config = engine_lib.Config(scenario=run.scenario, production=run.production, typed=typed, retyped_owner=retyped, run_id=run.run_id,
                                    template_files=run.read_tree, template_commit=run.pins.template_commit, executors=env.executors_factory(ctx),
                                    config_path=os.path.join(broker.work, "run-config.toml"), desired_state_path=env.desired_path, sleep=env.sleep,
-                                   polls=env.polls, interval=env.interval, tool=tool_facts(run.check, run.pins),
-                                   gate_arches=tuple(run.pins.gate_arches))
+                                   tool=tool_facts(run.check, run.pins),
+                                   gate_arches=tuple(run.pins.gate_arches), non_text=run.non_text)
         report = env.engine_factory(config, client, recorder, ids).run()
     run.guard.ignore()   # a signal after the engine has finished must not lose the report
     return finish(run, report, ids)

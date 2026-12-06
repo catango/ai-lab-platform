@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 import helpers  # noqa: F401
+from operator_lib import e2e_graphql
 from fake_e2e_git import GIT_ROUTES, GitRoutes, blob_sha, fake_sha  # noqa: F401
 from fake_e2e_pulls import PULL_ROUTES, PullRoutes
 from pr_contract.api import _NoRedirect
@@ -42,6 +43,11 @@ class Fake(GitRoutes, PullRoutes):
         self.next_id = 1000
         self.counter = {}
         self.server = None
+        # The API limit of each account (design 17.1): a limit and a counter per login, as GitHub keeps them per user whatever the token. `core` counts
+        # a call, `graphql` the points of a document; `GET /rate_limit` counts for neither. `rate_override` replaces the answer of `/rate_limit`.
+        self.limits = {}          # login -> {"core": n, "graphql": n, "reset": unix time}; absent: 5000, 5000, RESET
+        self.used = {}            # login -> {"core": calls, "graphql": points, "graphql_calls": queries}
+        self.rate_override = {}   # login -> the `resources` object that `/rate_limit` answers
 
     # -- accounts
     def add_account(self, role, login, uid, token, account_type="User", scopes=None):
@@ -120,6 +126,10 @@ class Fake(GitRoutes, PullRoutes):
                 return 302, None, {"Location": "https://redirect.invalid/elsewhere"}
             if token and login is None:
                 return 401, {"message": "Bad credentials"}, {}
+            if login and path != "/rate_limit":
+                refusal = self.charge(login, path, body)
+                if refusal:
+                    return refusal
             for item in self.b.get("fail_requests", ()):
                 failing, fragment, status = item[:3]
                 if failing == method and fragment in path:
@@ -128,13 +138,55 @@ class Fake(GitRoutes, PullRoutes):
                 found = verb == method and regex.fullmatch(path)
                 if found:
                     status, payload = getattr(self, name)(login, found.groupdict(), body, urllib.parse.parse_qs(query))
-                    headers = {"x-ratelimit-remaining": "4000", "x-ratelimit-reset": "1700000000"}
+                    headers = self.rate_headers(login, path)
                     if name == "r_user" and login:
                         scopes = self.accounts[login]["scopes"]
                         if scopes is not None:
                             headers["x-oauth-scopes"] = ", ".join(scopes)
                     return status, payload, headers
             return 404, {"message": "Not Found"}, {}
+
+    # -- the limits
+    RESET = 1700000000
+
+    def limit_of(self, login, resource):
+        return self.limits.get(login, {}).get(resource, 5000)
+
+    def set_limit(self, role, core=None, graphql=None, used=0, reset=None):
+        """Give the account of `role` its own limit and a number of calls it has used already."""
+        login = next(name for name, a in self.accounts.items() if a["role"] == role)
+        self.limits[login] = {"core": core if core is not None else 5000, "graphql": graphql if graphql is not None else 5000,
+                              "reset": reset if reset is not None else self.RESET}
+        self.used.setdefault(login, {"core": 0, "graphql": 0, "graphql_calls": 0})["core"] = used
+        return login
+
+    def counters(self, role):
+        login = next(name for name, a in self.accounts.items() if a["role"] == role)
+        return self.used.get(login, {"core": 0, "graphql": 0, "graphql_calls": 0})
+
+    def charge(self, login, path, body):
+        """Count the call against the account's limit; a refusal when it is over the limit (REST: 403 with no budget; GraphQL: 200 with an error body)."""
+        used = self.used.setdefault(login, {"core": 0, "graphql": 0, "graphql_calls": 0})
+        if path == "/graphql":
+            used["graphql_calls"] += 1
+            query = (body or {}).get("query") if isinstance(body, dict) else None
+            used["graphql"] += e2e_graphql.cost(query) if isinstance(query, str) else 1
+            if used["graphql"] > self.limit_of(login, "graphql"):
+                return 200, {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit already exceeded"}]}, self.rate_headers(login, path)
+            return None
+        used["core"] += 1
+        if used["core"] > self.limit_of(login, "core"):
+            return 403, {"message": "API rate limit exceeded"}, self.rate_headers(login, path)
+        return None
+
+    def rate_headers(self, login, path):
+        if not login:
+            return {"x-ratelimit-remaining": "55", "x-ratelimit-reset": str(self.RESET)}
+        resource = "graphql" if path == "/graphql" else "core"
+        used = self.used.get(login, {}).get(resource, 0)
+        limit = self.limit_of(login, resource)
+        return {"x-ratelimit-limit": limit, "x-ratelimit-remaining": max(0, limit - used), "x-ratelimit-resource": resource,
+                "x-ratelimit-reset": self.limits.get(login, {}).get("reset", self.RESET)}
 
     def calls(self, include_anon=True):
         return [(r, m, p) for r, m, p in self.log if include_anon or r != "anon"]
@@ -154,10 +206,13 @@ class Fake(GitRoutes, PullRoutes):
         return (200, {"login": g["login"], "id": a["id"], "type": a["type"]}) if a else (404, {"message": "Not Found"})
 
     def r_rate_limit(self, login, g, body, q):
-        core = {"limit": self.b.get("limit", 5000), "remaining": self.b.get("remaining", 4000), "reset": 1700000000}
-        if self.b.get("no_limit"):
-            del core["limit"]
-        return 200, {"resources": {"core": core}}
+        if login in self.rate_override:
+            return 200, {"resources": self.rate_override[login]}
+        reset = self.limits.get(login, {}).get("reset", self.RESET)
+        used = self.used.get(login, {})
+        return 200, {"resources": {resource: {"limit": self.limit_of(login, resource), "used": used.get(resource, 0), "reset": reset,
+                                              "remaining": max(0, self.limit_of(login, resource) - used.get(resource, 0))}
+                                   for resource in ("core", "graphql")}}
 
     def r_user_repos(self, login, g, body, q):
         mine = [r for r in self.repos.values() if r["owner"] == login or login in r["collaborators"]]
@@ -189,10 +244,15 @@ class Fake(GitRoutes, PullRoutes):
         self.repos[f"{owner}/{name}"] = repo
         return repo
 
-    def repo_json(self, repo):
+    def repo_json(self, repo, viewer=None):
+        """The repository as `viewer` (a login) sees it: `permissions` are the viewer's flags (admin and maintain for the owner, push for a collaborator)."""
+        owner, collaborator = viewer == repo["owner"], viewer in repo["collaborators"]
+        if self.b.get("approver_admin") and viewer in self.accounts and self.accounts[viewer]["role"] == "approver":
+            owner = True
         return {**repo["settings"], "name": repo["name"], "full_name": f"{repo['owner']}/{repo['name']}", "private": repo["private"],
                 "is_template": repo["is_template"], "topics": list(repo["topics"]), "default_branch": repo["default_branch"],
-                "owner": {"login": repo["owner"]}}
+                "owner": {"login": repo["owner"]},
+                "permissions": {"admin": owner, "maintain": owner, "push": owner or collaborator, "triage": owner or collaborator, "pull": True}}
 
     def repo(self, g):
         key = f"{g['owner']}/{g.get('repo') or g.get('run') or g.get('tpl')}"
@@ -209,7 +269,12 @@ class Fake(GitRoutes, PullRoutes):
 
     def r_get_repo(self, login, g, body, q):
         repo = self.repo(g)
-        return (200, self.repo_json(repo)) if repo else (404, {"message": "Not Found"})
+        return (200, self.repo_json(repo, login)) if repo else (404, {"message": "Not Found"})
+
+    def r_user_public_repos(self, login, g, body, q):
+        """`GET /users/<owner>/repos`: the public repositories of an account, as any account sees them."""
+        mine = [r for r in self.repos.values() if r["owner"].lower() == g["login"].lower() and not r["private"]]
+        return 200, [{"name": r["name"], "full_name": f"{r['owner']}/{r['name']}", "owner": {"login": r["owner"]}} for r in mine][:int((q.get("per_page") or ["30"])[0])]
 
     def r_delete_repo(self, login, g, body, q):
         repo = self.repo(g)
@@ -243,6 +308,7 @@ def route(verb, pattern, name):
 _R = r"/repos/(?P<owner>[^/]+)/(?P<repo>[^/]+)"
 route("GET", r"/user", "r_user")
 route("GET", r"/users/(?P<login>[^/]+)", "r_public_user")
+route("GET", r"/users/(?P<login>[^/]+)/repos", "r_user_public_repos")
 route("GET", r"/rate_limit", "r_rate_limit")
 route("GET", r"/user/repos", "r_user_repos")
 route("GET", r"/user/repository_invitations", "r_invitations")

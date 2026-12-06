@@ -4,6 +4,7 @@ import unittest
 
 import e2e_helpers as h
 from operator_lib import e2e_guards as guards
+from operator_lib import e2e_plan as plan
 from operator_lib import e2e_phases as phases
 from operator_lib import e2e_preflight as pre
 
@@ -114,21 +115,6 @@ class Happy(unittest.TestCase):
             self.assertTrue(old_scopes_cover(role, scopes), (role, scopes))
             self.assertFalse(pre.scopes_match(role, scopes), (role, scopes))
 
-    def test_a_low_rate_limit_fails_s0_6_and_the_facts_carry_the_limit(self):
-        with h.World() as w:
-            w.fake.b["remaining"] = 10
-            _, record = run_preflight(w)
-            ok, facts = record.results["S0.6"]
-            self.assertFalse(ok)
-            self.assertEqual((facts["remaining"], facts["limit"]), (10, 5000))
-
-    def test_the_limit_is_zero_when_absent_or_not_an_integer(self):
-        for value in ("absent", None, "5000", True, 50.0):
-            with self.subTest(limit=value), h.World() as w:
-                w.fake.b["no_limit" if value == "absent" else "limit"] = True if value == "absent" else value
-                _, record = run_preflight(w)
-                self.assertEqual(record.results["S0.6"][1]["limit"], 0)
-
     def test_public_ids_that_differ_from_the_preset_fail_s0_8(self):
         with h.World() as w:
             w.fake.accounts[w.prod.approver_login]["id"] += 1
@@ -230,6 +216,139 @@ class Refusals(unittest.TestCase):
             pre.preflight(w.client(), w.typed, w.prod, h.OWNER, record)
         self.assertEqual(record.results["S0.4"], (False, {"guard": "G-4"}))
         self.assertNotIn("S0.5", record.results)
+
+
+NEEDED = {row.label: row.needed for row in plan.budget()}    # owner 51, approver 49, machine core 51, machine graphql (points)
+
+
+class RatePerRole(unittest.TestCase):
+    """T-51 (design 17.6): S0.6 reads `GET /rate_limit` with each role's own token and holds each role and resource against its `needed`. One case for
+    each bullet of the criterion; every refusal comes before any write and nothing is called afterwards."""
+
+    def refused(self, w, *, non_text=0):
+        record = Recorder()
+        with self.assertRaises(guards.Refused) as ctx:
+            pre.preflight(w.client(read_only=True), w.typed, w.prod, w.typed["owner"], record, non_text)
+        self.assertEqual(ctx.exception.code, "S0.6")
+        self.assertEqual(w.fake.writes(), [])
+        self.assertEqual(w.fake.calls()[-1][2], "/rate_limit", "nothing is called after the refusal that the S0.6 reads and then the check")
+        ok, facts = record.results["S0.6"]
+        self.assertFalse(ok)
+        for later in ("S0.7", "S0.8"):
+            self.assertNotIn(later, record.results)
+        return str(ctx.exception), facts
+
+    def test_all_roles_pass_and_each_role_reads_its_own_rate_limit(self):
+        with h.World() as w:
+            result, record = run_preflight(w)
+            ok, facts = record.results["S0.6"]
+            self.assertTrue(ok)
+            reads = [role for role, method, path in w.fake.log if path == "/rate_limit"]
+            self.assertEqual(sorted(reads), ["approver", "machine", "owner"])
+            self.assertEqual(sorted(facts), ["approver", "machine core", "machine graphql", "owner"])
+            for label, line in facts.items():
+                self.assertEqual(sorted(line), ["limit", "needed", "remaining", "reset", "resource", "role"], label)
+                self.assertEqual(line["needed"], NEEDED[label])
+                self.assertEqual((line["limit"], line["reset"]), (5000, str(h.fakes.Fake.RESET)))
+            self.assertEqual(facts["machine graphql"]["resource"], "graphql")
+            self.assertNotIn("refusal", facts)
+            self.assertEqual(result.remaining, 4999)   # the owner's `GET /user` came first
+
+    def test_a_role_short_on_remaining_is_refused_with_its_reset_and_the_latest_reset_wins(self):
+        with h.World() as w:
+            w.fake.set_limit("approver", core=60, used=20, reset=1700000300)       # 39 left (the `GET /user` of S0 came first), needs 49
+            message, facts = self.refused(w)
+            self.assertIn("wait for the reset: until 1700000300 (approver)", message)
+            self.assertEqual((facts["approver"]["remaining"], facts["approver"]["needed"]), (39, 49))
+        with h.World() as w:
+            w.fake.set_limit("owner", core=60, used=15, reset=1700000100)
+            w.fake.set_limit("approver", core=60, used=20, reset=1700000900)
+            w.fake.set_limit("machine", core=60, used=30, reset=1700000500)
+            message, _ = self.refused(w)
+            self.assertIn("wait for the reset: until 1700000900 (owner, approver, machine core)", message)
+            self.assertNotIn("waiting does not help", message)
+
+    def test_a_limit_below_needed_is_refused_as_not_helped_by_waiting_and_names_the_role(self):
+        for role, label in (("owner", "owner"), ("approver", "approver"), ("machine", "machine core")):
+            with self.subTest(role=role), h.World() as w:
+                w.fake.set_limit(role, core=NEEDED[label] - 1)
+                message, _ = self.refused(w)
+                self.assertIn(f"limit below the budget: waiting does not help ({label})", message)
+
+    def test_a_missing_non_integer_or_zero_limit_or_remaining_is_refused_as_such(self):
+        good = {"limit": 5000, "remaining": 5000, "reset": 1700000000}
+        cases = {"limit missing": {k: v for k, v in good.items() if k != "limit"}, "remaining missing": {k: v for k, v in good.items() if k != "remaining"},
+                 "limit text": {**good, "limit": "5000"}, "limit null": {**good, "limit": None}, "limit bool": {**good, "limit": True},
+                 "limit float": {**good, "limit": 5000.0}, "remaining text": {**good, "remaining": "5000"}, "limit zero": {**good, "limit": 0},
+                 "remaining zero": {**good, "remaining": 0}}
+        for name, block in cases.items():
+            for role in ("owner", "approver", "machine"):
+                with self.subTest(case=name, role=role), h.World() as w:
+                    login = w.typed[role]
+                    w.fake.rate_override[login] = {"core": block, "graphql": good}
+                    message, facts = self.refused(w)
+                    self.assertIn("no judgement possible", message)
+                    self.assertIn(role, message)
+                    self.assertNotIn("waiting does not help", message)
+        with h.World() as w:                       # no `core` block at all, and no resources at all
+            w.fake.rate_override[w.typed["owner"]] = {}
+            self.assertIn("no judgement possible", self.refused(w)[0])
+
+    def test_a_limit_above_5000_passes(self):
+        with h.World() as w:
+            for role in ("owner", "approver", "machine"):
+                w.fake.set_limit(role, core=15000, graphql=15000)
+            _, record = run_preflight(w)
+            self.assertTrue(record.results["S0.6"][0])
+            self.assertEqual(record.results["S0.6"][1]["owner"]["limit"], 15000)
+
+    def test_the_machines_graphql_limit_and_remaining_are_checked_in_points(self):
+        needed = NEEDED["machine graphql"]
+        with h.World() as w:
+            w.fake.set_limit("machine", core=5000, graphql=needed - 1)
+            message, facts = self.refused(w)
+            self.assertIn("limit below the budget: waiting does not help (machine graphql)", message)
+            self.assertEqual((facts["machine graphql"]["limit"], facts["machine graphql"]["needed"]), (needed - 1, needed))
+        with h.World() as w:
+            login = w.fake.set_limit("machine", core=5000, graphql=5000, reset=1700000700)
+            w.fake.used[login]["graphql"] = 5000 - (needed - 1)
+            message, _ = self.refused(w)
+            self.assertIn("wait for the reset: until 1700000700 (machine graphql)", message)
+        with h.World() as w:                       # a machine at exactly its needed points passes
+            login = w.fake.set_limit("machine", core=5000, graphql=5000)
+            w.fake.used[login]["graphql"] = 5000 - needed
+            self.assertTrue(run_preflight(w)[1].results["S0.6"][0])
+
+    def test_the_owners_needed_includes_one_call_per_non_text_file(self):
+        with h.World() as w:
+            w.fake.set_limit("owner", core=NEEDED["owner"] + 2)
+            self.assertTrue(run_preflight(w)[1].results["S0.6"][0])
+        with h.World() as w:
+            w.fake.set_limit("owner", core=NEEDED["owner"] + 2)
+            record = Recorder()
+            with self.assertRaises(guards.Refused):
+                pre.preflight(w.client(read_only=True), w.typed, w.prod, w.typed["owner"], record, 3)
+            self.assertEqual(record.results["S0.6"][1]["owner"]["needed"], NEEDED["owner"] + 3)
+
+    def test_a_refusal_in_apply_is_before_any_write_and_nothing_is_called_afterwards(self):
+        import e2e_run as run
+        result = run.run_engine(setup=lambda w: w.fake.set_limit("approver", core=60, used=30, reset=1700000300))
+        fake = result.world.fake
+        self.assertEqual(fake.writes(), [])
+        self.assertEqual(result.results()["S0.6"], "fail")
+        self.assertEqual({result.results()[c] for c in ("S0.7", "S0.8", "S1.1", "S11.1")}, {"skip"})
+        self.assertEqual(fake.calls()[-1][2], "/rate_limit")
+        self.assertEqual(result.report["run"]["result"], "fail")
+
+    def test_mutation_check_the_old_rule_let_a_short_approver_pass(self):
+        """The rule before this change read the owner's `remaining` against 150 percent of the sum over all roles: it passes where a per-role check
+        refuses, so the cases above can fail, and fail only because of the per-role rule."""
+        with h.World() as w:
+            w.fake.set_limit("approver", core=60, used=30)
+            owner_remaining = w.fake.limit_of(w.typed["owner"], "core")
+            old_need = -(-(43 + 32 + 37) * 3 // 2)       # 150 percent of the planned calls of every role
+            self.assertGreaterEqual(owner_remaining, old_need)
+            self.refused(w)
 
 
 if __name__ == "__main__":

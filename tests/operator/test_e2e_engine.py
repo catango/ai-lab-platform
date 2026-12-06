@@ -47,16 +47,33 @@ class PlanAndRun(unittest.TestCase):
         self.assertEqual(set(), made - phases.rest_keys())
 
     def test_the_plan_lists_no_call_the_run_does_not_make(self):
+        """Every call of the table is made, but the ones that only a failure makes (the diagnostic reads of a tree id, `times=0`)."""
         made = {(c.role, c.method, c.template) for c in self.result.client.calls}
-        self.assertEqual(set(), phases.rest_keys() - made)
+        planned = {step.key for step in phases.all_rest() if step.times or step.per_file}
+        self.assertEqual(set(), planned - made)
+        self.assertEqual({"S1.diag.tree", "S2.diag.tree"}, {s.sid for s in phases.all_rest() if not (s.times or s.per_file)})
 
     def test_the_fake_saw_exactly_the_calls_the_client_recorded(self):
         self.assertEqual(len(self.result.client.calls), len(self.result.world.fake.log))
         roles = [(c.role, c.method) for c in self.result.client.calls]
         self.assertEqual(roles, [(r, m) for r, m, _ in self.result.world.fake.log])
 
-    def test_the_run_stays_inside_the_budget_of_the_plan(self):
-        self.assertLessEqual(len(self.result.client.calls) - sum(c.role == "anon" for c in self.result.client.calls), plan.api_budget())
+    def test_each_role_stays_inside_its_needed_and_a_run_without_extra_rounds_inside_its_planned(self):
+        """T-50: the fake counts the calls of each account against its limit (no `GET /rate_limit`); no role exceeds `needed`, and this run has
+        no extra poll round and no resend, so none exceeds the planned count either. The machine's GraphQL points are counted apart."""
+        for row in plan.budget(non_text=1):
+            counters = self.result.world.fake.counters(row.role)
+            used = counters["graphql"] if row.resource == "graphql" else counters["core"]
+            self.assertLessEqual(used, row.planned, (row.label, used, row.planned))
+            self.assertLessEqual(used, row.needed, row.label)
+
+    def test_get_rate_limit_is_counted_for_no_role(self):
+        calls = self.result.client.calls
+        self.assertEqual(3, sum(c.template == "/rate_limit" for c in calls))   # one read per role in S0
+        fake = self.result.world.fake
+        for role in ("owner", "approver", "machine"):
+            made = sum(1 for r, m, p in fake.log if r == role and p not in ("/rate_limit", "/graphql"))
+            self.assertEqual(made, fake.counters(role)["core"], role)
 
     def test_every_script_was_started_with_a_form_of_the_scenario(self):
         forms = {f["id"] for f in self.result.engine.scenario["form"]}
@@ -223,10 +240,12 @@ class Review(unittest.TestCase):
         self.assertEqual("pass", result.results()["S6.1"])
 
     def test_a_partial_list_of_checks_is_not_a_result(self):
-        result = run.run_engine(polls=2)
+        sleeps = []
+        result = run.run_engine("checks-never", sleeps=sleeps)
         self.assertEqual("fail", result.results()["S6.1"])
-        self.assertIn("did not happen in time", error_of(result, "S6.1"))
+        self.assertIn("not ready within 5 polls", error_of(result, "S6.1"))
         self.assertEqual("skip", result.results()["S6.2"])
+        self.assertEqual("pass", result.phase_results()["S11"])   # T-53: the cap fails the site, the dependent assertions are skip, S11 runs
 
     def test_a_malformed_body_is_a_failed_assertion_with_the_type_name_only(self):
         cases = {"S6": ("POST", "/pulls", 201, {"unexpected": 1}), "S1": ("POST", "/git/commits", 201, "text"), "S5": ("GET", "/rulesets", 200, [{"x": 1}])}
@@ -291,6 +310,149 @@ class Review(unittest.TestCase):
         facts = next(a for p in result.report["phases"] for a in p["assertions"] if a["id"] == "S4.1")["facts"]
         self.assertEqual({"machine", "approver"}, set(facts["polls"]))
         self.assertTrue(all(isinstance(n, int) and n >= 1 for n in facts["polls"].values()))
+
+
+# T-52: the source of every assertion of design 15.7 after the call decisions of 17.4: the steps of the phase table that it reads (`S1.read.repo`),
+# an echo (`echo:S1.tree`, the answer of that step's write), a script's facts (`script:S5.init`), a git operation (`git:S9.tag-read`), or the local
+# files (`local`). A step that has left the table makes its assertion "without a source".
+SOURCES = {
+    "S0.1": ["local"], "S0.2": ["S0.user.owner", "S0.user.approver", "S0.user.machine"], "S0.3": ["S0.user.owner", "S0.user.approver", "S0.user.machine"],
+    "S0.4": ["S0.user.owner"], "S0.5": ["S0.user.owner", "S0.user.approver", "S0.user.machine"],
+    "S0.6": ["S0.rate.owner", "S0.rate.approver", "S0.rate.machine"], "S0.7": ["S0.leftovers", "S0.inv.approver", "S0.inv.machine"], "S0.8": ["S0.prod"],
+    "S1.1": ["S1.read.repo"], "S1.2": ["echo:S1.tree", "local"], "S1.3": ["echo:S1.commit", "echo:S1.ref"], "S1.4": ["local"], "S1.5": ["echo:S1.tag"],
+    "S1.6": ["S1.read.repo", "echo:S1.actions"],
+    "S2.1": ["S2.poll", "S2.read.repo"], "S2.2": ["S2.poll"], "S2.3": ["S2.poll", "local"], "S2.4": ["S2.read.repo"],
+    "S3.1": ["S3.read.repo", "S3.read.alerts", "S3.read.fixes", "S3.read.reporting", "S3.read.permissions", "S3.read.selected", "S3.read.workflow",
+             "S3.read.fork", "S3.read.retention"],
+    "S3.2": ["S3.read.repo", "S3.read.alerts", "S3.read.fixes", "S3.read.reporting", "S3.read.permissions", "S3.read.selected", "S3.read.workflow",
+             "S3.read.fork", "S3.read.retention"],
+    "S4.1": ["S4.list.machine", "S4.list.approver"], "S4.2": ["echo:S4.invite", "S4.list.machine", "S4.list.approver"],
+    "S4.3": ["S4.accept.machine", "S4.accept.approver"], "S4.4": ["S4.visible.machine", "S4.visible.approver"],
+    "S4.5": ["S4.visible.machine", "S4.visible.approver"],
+    "S5.1": ["script:S5.dry-run"], "S5.2": ["script:S5.init"], "S5.3": ["script:S5.init"], "S5.4": ["echo:S5.create"], "S5.5": ["S5.read", "echo:S5.create"],
+    "S5.6": ["S5.refused.ruleset"], "S5.7": ["S5.refused.tag"],
+    "S6.1": ["S6.checks"], "S6.2": ["S6.checks"], "S6.3": ["S6.early-merge"], "S6.4": ["echo:S6.open", "S6.read.pr"], "S6.5": ["S6.approve"],
+    "S6.6": ["S6.merge"], "S6.7": ["S6.tree"],
+    "S7.1": ["S7.checks.first"], "S7.2": ["S7.annotations"], "S7.3": ["S7.checks.first"], "S7.4": ["S7.checks.second"],
+    "S8.1": ["script:S8.list"], "S8.2": ["script:S8.list"], "S8.3": ["script:S8.list2"], "S8.4": ["S8.edit.other"], "S8.5": ["script:S8.list3"],
+    "S8.6": ["script:S8.reply"], "S8.7": ["S8.graphql"],
+    "S9.1": ["script:S9.check"], "S9.2": ["script:S9.dry-run"], "S9.3": ["script:S9.sync", "S9.read.pr"], "S9.4": ["S9.checks"],
+    "S9.5": ["script:S9.sync"], "S9.6": ["S9.approve", "S9.merge"], "S9.7": ["git:S9.tag-read", "echo:S9.tag"],
+    "S10.1": ["script:S10.check"], "S10.2": ["script:S10.dry-run"], "S10.3": ["git:S10.pull"], "S10.4": ["script:S10.downgrade"],
+    "S11.1": ["S11.get.run", "S11.get.tpl", "S11.topics.run", "S11.topics.tpl", "S11.delete.run", "S11.delete.tpl"], "S11.2": ["S11.list.public"],
+    "S11.3": ["S11.inv.approver", "S11.inv.machine"], "S11.4": ["S11.repos.approver", "S11.repos.machine"],
+}
+
+
+def without_source(sources, steps):
+    """The assertion IDs of the table that have no source, or a source that names a step that is not in `steps` (a dropped call with no echo)."""
+    missing = [cid for cid in phases.CHECKS if not sources.get(cid)]
+    for cid, names in sources.items():
+        for name in names:
+            sid = name.split(":", 1)[1] if ":" in name else name
+            if name != "local" and sid not in steps:
+                missing.append(cid)
+    return sorted(set(missing))
+
+
+class CallDecisions(unittest.TestCase):
+    """T-52 (design 17.4): every assertion keeps a source; the calls that moved are made by the role named there; S3 writes every group with no read
+    before; the tree ids are compared with the one computed locally and only a mismatch makes the diagnostic read; S4.4 reads the `permissions` flags;
+    the table rows carry only `meta` (test_e2e_phases)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run.run_engine()
+        cls.calls = [(c.role, c.method, c.template) for c in cls.result.client.calls]
+
+    def made(self, role, method, template):
+        return self.calls.count((role, method, template))
+
+    def test_every_assertion_of_15_7_has_a_source_in_the_table_or_an_echo(self):
+        self.assertEqual(sorted(SOURCES), sorted(phases.CHECKS))
+        self.assertEqual([], without_source(SOURCES, phases.STEPS))
+
+    def test_mutation_check_a_dropped_call_without_an_echo_fails_the_source_test(self):
+        steps = {sid: step for sid, step in phases.STEPS.items() if sid != "S2.read.repo"}
+        self.assertEqual(["S2.1", "S2.4"], without_source(SOURCES, steps))
+        steps = {sid: step for sid, step in phases.STEPS.items() if sid != "S1.tree"}      # an echo needs the write that it echoes
+        self.assertEqual(["S1.2"], without_source(SOURCES, steps))
+
+    def test_every_assertion_is_evaluated_in_a_full_run(self):
+        self.assertEqual({"S8.5": "pass"} | {c: "pass" for c in phases.CHECKS}, self.result.results())
+
+    def test_the_moved_reads_are_made_by_the_role_of_the_design(self):
+        self.assertEqual(2, self.made("approver", "GET", "/users/{owner}/repos"))            # C-2 in S0, C-18 in S11
+        self.assertEqual(2, self.made("machine", "GET", "/repos/{owner}/{tpl}"))             # C-3 in S1 and C-17's 404 in S11
+        self.assertEqual(2, self.made("machine", "GET", "/repos/{owner}/{run}"))             # S4.visible.machine and C-17's 404 in S11
+        self.assertEqual(2, self.made("approver", "GET", "/repos/{owner}/{run}"))            # C-9 in S2 and S4.visible.approver
+        self.assertEqual(2, self.made("approver", "GET", "/repos/{owner}/{run}/commits"))    # C-8: the poll answered 409 once and then 200
+        owner_reads = [c for c in self.calls if c[0] == "owner" and c[1] == "GET"]
+        for gone in ("/user/repos", "/repos/{owner}/{tpl}", "/repos/{owner}/{tpl}/commits", "/repos/{owner}/{tpl}/git/trees/{ref}",
+                     "/repos/{owner}/{tpl}/git/ref/tags/{ref}", "/repos/{owner}/{run}/commits", "/repos/{owner}/{run}/git/trees/{ref}",
+                     "/repos/{owner}/{run}/invitations", "/repos/{owner}/{run}/collaborators/{login}/permission", "/repos/{owner}/{run}/rulesets"):
+            self.assertEqual([], [c for c in owner_reads if c[2] == gone], gone)
+
+    def test_s3_writes_every_group_and_reads_only_after_the_writes(self):
+        owner = [(m, p) for r, m, p in self.result.world.fake.log if r == "owner"]
+        start = owner.index(("PUT", f"/repos/{h.OWNER}/{h.RUN_ID}/topics")) + 1      # after S2's last call
+        end = next(i for i, (m, p) in enumerate(owner) if m == "PUT" and "/collaborators/" in p)   # before S4's first
+        s3 = owner[start:end]
+        writes = [i for i, (m, _) in enumerate(s3) if m != "GET"]
+        reads = [i for i, (m, _) in enumerate(s3) if m == "GET"]
+        self.assertEqual(9, len(writes))               # the repository PATCH and the eight PUTs
+        self.assertGreater(min(reads), max(writes))    # no read before the last write: nothing is read to decide what to write
+        self.assertEqual(9, len(reads))
+
+    def test_the_tree_ids_match_and_make_no_diagnostic_read_in_a_clean_run(self):
+        self.assertEqual(0, self.made("owner", "GET", "/repos/{owner}/{tpl}/git/trees/{ref}"))
+        self.assertEqual(1, self.made("approver", "GET", "/repos/{owner}/{run}/git/trees/{ref}"))   # S6.tree only
+        facts = next(a for p in self.result.report["phases"] for a in p["assertions"] if a["id"] == "S1.2")["facts"]
+        self.assertIs(facts["tree_matches"], True)
+
+    def test_a_tree_that_the_server_changed_fails_s1_2_after_one_diagnostic_read_inside_the_reserve(self):
+        result = run.run_engine("alter-blob")
+        self.assertEqual("fail", result.results()["S1.2"])
+        calls = [(c.role, c.method, c.template) for c in result.client.calls]
+        self.assertEqual(1, calls.count(("owner", "GET", "/repos/{owner}/{tpl}/git/trees/{ref}")))
+        facts = next(a for p in result.report["phases"] for a in p["assertions"] if a["id"] == "S1.2")["facts"]
+        self.assertEqual((facts["tree_matches"], facts["different"]), (False, 1))
+        owner = next(r for r in plan.budget(non_text=1) if r.label == "owner")
+        self.assertLessEqual(result.world.fake.counters("owner")["core"], owner.needed)
+
+    def test_a_generated_repository_that_differs_fails_s2_3_after_one_diagnostic_read(self):
+        result = run.run_engine("generate-differs")
+        self.assertEqual("fail", result.results()["S2.3"])
+        calls = [(c.role, c.method, c.template) for c in result.client.calls]
+        self.assertEqual(1, calls.count(("approver", "GET", "/repos/{owner}/{run}/git/trees/{ref}")))   # the diagnostic read; the phases after S2 are skipped
+        facts = next(a for p in result.report["phases"] for a in p["assertions"] if a["id"] == "S2.3")["facts"]
+        self.assertIs(facts["tree_matches"], False)
+
+    def test_s4_4_reads_the_permission_flags_of_the_invitees_own_repository(self):
+        self.assertEqual("pass", self.result.results()["S4.4"])
+        self.assertEqual(0, self.made("owner", "GET", "/repos/{owner}/{run}/collaborators/{login}/permission"))
+        result = run.run_engine("approver-admin")      # an account that can administer the repository is not the write role
+        self.assertEqual("fail", result.results()["S4.4"])
+        self.assertEqual("pass", result.results()["S4.5"])
+
+    def test_the_second_tag_and_the_first_are_read_from_their_echoes(self):
+        self.assertEqual(0, self.made("owner", "GET", "/repos/{owner}/{tpl}/git/ref/tags/{ref}"))
+        self.assertEqual("pass", self.result.results()["S9.7"])
+        self.assertEqual("pass", self.result.results()["S1.5"])
+
+    def test_cleanup_stays_verified_the_topic_is_read_before_every_deletion(self):
+        log = [(m, p) for r, m, p in self.result.world.fake.log if r == "owner" and (m == "DELETE" or p.endswith("/topics")) and m != "PUT"]
+        for name in (h.RUN_ID, f"{h.RUN_ID}-tpl"):
+            at = [i for i, (m, p) in enumerate(log) if p.endswith(name + "/topics") or (m == "DELETE" and p.endswith(name))]
+            self.assertEqual(["GET", "DELETE"], [log[i][0] for i in at], name)
+        self.assertEqual(2, self.made("owner", "GET", "/repos/{owner}/{run}/topics") + self.made("owner", "GET", "/repos/{owner}/{tpl}/topics"))
+
+    def test_the_machine_reads_the_two_404s_and_the_approver_the_public_list_in_s11(self):
+        s11 = {"S11.get.run": ("machine", "GET", "/repos/{owner}/{run}"), "S11.get.tpl": ("machine", "GET", "/repos/{owner}/{tpl}"),
+               "S11.list.public": ("approver", "GET", "/users/{owner}/repos")}
+        for sid, key in s11.items():
+            self.assertEqual(key, (phases.STEPS[sid].role, phases.STEPS[sid].method, phases.STEPS[sid].template), sid)
+        self.assertEqual("pass", self.result.results()["S11.1"])
 
 
 class Interrupt(unittest.TestCase):
