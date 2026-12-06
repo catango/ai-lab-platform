@@ -147,8 +147,8 @@ run prints (`permissions per token`). If the printed union and this table differ
 
 `TE-O` is fine-grained by default (the script records its scopes as unknown, as a fine-grained token sends no scope header). Use the classic
 fallback only if a call of the owner is refused with the fine-grained token (section 3.5); the script accepts either type, and for a classic
-`TE-O` phase S0 checks the three scopes. `TE-A` and `TE-M` are classic because a fine-grained token cannot act on a repository where the account is
-only a collaborator. They hold no administration scope: the approver and the machine can neither create, change, nor delete a repository.
+`TE-O` phase S0 checks that it holds exactly the table's scopes, none missing and none beyond. `TE-A` and `TE-M` are classic because a fine-grained
+token cannot act on a repository where the account is only a collaborator; S0.5 refuses a fine-grained one (no scope header). They hold no administration scope: the approver and the machine can neither create, change, nor delete a repository.
 
 **What the script does with a token.** Each token is read at a hidden prompt (`getpass`), kept in the memory of the script process, and never put
 in an environment variable, in `argv`, in a file, or in the report, the summary, or the record ([operator.md](operator.md) section 5, OC-4). Every
@@ -217,7 +217,7 @@ It asks, in this order: the logins of the test owner, approver, and machine (typ
 The client refuses every write.
 
 **Result:** phase S0 prints `S0.1 pass` to `S0.8 pass` (no production login or id, users match, three different users, the owner is a user
-account, scopes of each classic token are exactly the table's, none missing and none beyond (a fine-grained token's scopes are unknown), API budget at least 150 percent of the expected
+account, scopes of each classic token are exactly the table's, none missing and none beyond; `TE-A` and `TE-M` must be classic; a fine-grained `TE-O`'s scopes are unknown and not judged), API budget at least 150 percent of the expected
 calls, no `e2e-` repository and no pending invitation, the production ids match the repository's files) and `preflight: nothing was changed.`, exit
 0. On a failure see section 3.5; a guard that refuses prints `refused: <reason>`, exit 1.
 
@@ -259,8 +259,8 @@ failed phase is skipped. S11 always runs.
 | `refused: a login is a production account`, `two roles were typed with one login`, `a login is missing or is not a GitHub login` | A login typed wrongly, or a production account | Nothing was called. Type the three test logins. Never edit the script or the configuration to pass this |
 | `refused: the value is not a plausible token` or `no token was entered` | An empty or mistyped paste | Run again |
 | `refused: a token belongs to a production account`, `a token's user is not the typed login`, `two roles resolve to one user`, or `the owner login was not retyped as typed`, from `--preflight`; in `--apply` the failed assertion S0.2, S0.3, or S0.4 | A token created in the wrong account, a login typed wrongly, or a wrong retype | Only reads were made. Revoke the token, create it again in the right account, run the dry run again. A production account: revoke at once |
-| S0.5 fails | A classic token with fewer scopes than section 2, or with a scope beyond it (the facts name the missing and the extra scopes per role) | Revoke the token and create it again with exactly the table's scopes (the link of the dry run, section 3.1) |
-| S0.6 fails | The rate limit is too low for the plan (the facts show remaining, limit, needed, and the reset time as a Unix time; a limit far below the needed count is the account's limit, not used-up calls) | Section 6.4 |
+| S0.5 fails | A classic token with fewer scopes than section 2, or with a scope beyond it, or a fine-grained `TE-A` or `TE-M` (the facts name the missing and the extra scopes per role, and in `not_classic` the roles whose token is not classic) | Revoke the token and create it again as a classic token with exactly the table's scopes (the link of the dry run, section 3.1) |
+| S0.6 fails | The rate limit is too low for the plan (the facts show remaining, limit, needed, and the reset time as a Unix time). A `limit` below `needed` is the account's limit: waiting does not help; do not run, and check the account in the browser. `limit: 0` means the reply carried no limit | Section 6.4 |
 | S0.7 fails, `an e2e- repository exists` or `an invitation is pending` | An earlier run did not clean up | Section 6.1, then run again |
 | S0.8 fails | The production ids in the repository's files differ from GitHub's | Stop and tell Claude Code; do not edit the files |
 | S1 or S2 fails with status 403 or 404 on a create or generate call, or `Resource not accessible by personal access token` | A fine-grained `TE-O` that does not cover the call | Cleanup has run. Create the classic `TE-O` (section 3.1, second row), run again, and tell Claude Code which call, so the table is corrected |
@@ -380,7 +380,9 @@ user would apply (design D9-7).
 
 ### 6.4 A rate limit
 
-The primary limit: S0.6 fails and the facts give the reset time as a Unix time. The secondary limit: a phase fails with `rate limited`, the
+The primary limit: S0.6 fails and the facts give the reset time as a Unix time. If `limit` is below `needed`, the limit itself is too
+low for the plan: waiting for the reset does not help, so do not run again; check the account in the browser (`limit: 0` means the reply carried
+no limit). If `limit` is at least `needed` and `remaining` is not, calls were used up: wait. The secondary limit: a phase fails with `rate limited`, the
 remaining phases are skipped, and S11 runs. Wait for the reset (at least an hour for the primary limit), run section 6.1 if anything is left, and
 run again later. Do not start another run meanwhile.
 

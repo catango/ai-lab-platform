@@ -75,6 +75,25 @@ class Happy(unittest.TestCase):
     def test_a_fine_grained_owner_is_not_judged(self):
         self.assertEqual(pre.scope_findings("owner", "unknown"), ([], []))
         self.assertTrue(pre.scopes_match("owner", "unknown"))
+        self.assertFalse(pre.not_classic("owner", "unknown"))
+        with h.World() as w:   # the default world: owner fine-grained, approver and machine classic and exactly the table
+            _, record = run_preflight(w)
+            self.assertEqual(record.results["S0.5"][1]["not_classic"], [])
+            self.assertTrue(record.results["S0.5"][0])
+
+    def test_a_fine_grained_approver_or_machine_fails_s0_5_and_the_fact_names_the_role(self):
+        base = {"owner": None, "approver": ["public_repo"], "machine": ["public_repo", "workflow"]}
+        for roles in (["approver"], ["machine"], ["approver", "machine"]):
+            with self.subTest(roles=roles), h.World(scopes={**base, **{role: None for role in roles}}) as w:
+                _, record = run_preflight(w)
+                ok, facts = record.results["S0.5"]
+                self.assertFalse(ok)
+                self.assertEqual(facts["not_classic"], roles)
+                self.assertEqual((facts["missing"], facts["extra"]), ({}, {}))
+                for role in roles:
+                    self.assertEqual(facts["scopes"][role], "unknown")
+        self.assertEqual((pre.scope_findings("approver", "unknown"), pre.not_classic("approver", "unknown"), pre.scopes_match("machine", "unknown")),
+                         (([], []), True, False))
 
     def test_the_findings_of_the_policy_table(self):
         self.assertEqual(pre.scope_findings("approver", ["public_repo"]), ([], []))

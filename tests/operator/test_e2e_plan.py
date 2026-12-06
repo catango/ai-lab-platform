@@ -13,6 +13,14 @@ from operator_lib import e2e_scenario as sc
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "e2e" / "scenario.toml"
 
 
+def without_link_block(lines):
+    """The printed lines minus the block that starts at the `token links` heading (the heading and the indented lines under it), found in the
+    output itself and not by asking the printer for its lines."""
+    start = next(i for i, line in enumerate(lines) if line.startswith("token links"))
+    end = next(i for i in range(start + 1, len(lines)) if not lines[i].startswith("  "))
+    return lines[:start] + lines[end:]
+
+
 class Plan(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -64,8 +72,8 @@ class Plan(unittest.TestCase):
         for line in self.lines:
             if "/repos/" in line:
                 self.assertRegex(line, r"/repos/<owner>/(<run-repo>|<tpl>)")
-        # the only addresses are the new-token links of the classic tokens (class Links)
-        self.assertEqual([line for line in self.lines if "://" in line], [line for line in plan.link_lines() if "://" in line])
+        # the only addresses are in the block of new-token links (its content is checked in class Links)
+        self.assertEqual([line for line in without_link_block(self.lines) if "://" in line], [])
         self.assertNotIn("ai-lab-" + "infrastructure", self.text)
 
     def test_a_scenario_that_is_not_valid_is_refused(self):
@@ -152,9 +160,21 @@ class Links(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(plan.link_lines(), plan.link_lines())
 
-    def test_the_links_do_not_change_the_totals_or_the_budget(self):
-        self.assertIn("assertions: 65", "\n".join(self.lines))
-        self.assertGreater(plan.api_budget(), plan.totals()["budget"])
+    def test_the_rest_of_the_output_is_what_it_was_before_the_links(self):
+        """Without the link block the output ends with the permission block and the closing line, as before, and the totals that it prints are
+        the totals of the plan."""
+        rest = without_link_block(self.lines)
+        permissions = plan.permission_lines()
+        self.assertEqual(rest[-len(permissions) - 1:], [*permissions, plan.CLOSING])
+        self.assertLess(len(rest), len(self.lines))
+        text = "\n".join(rest)
+        total = plan.totals()
+        calls = re.search(r"calls per role: owner (\d+), approver (\d+), machine (\d+), anon (\d+)", text)
+        self.assertEqual([int(n) for n in calls.groups()], [total["calls"].get(role, 0) for role in (*plan.table.ROLES, "anon")])
+        other = re.search(r"git operations: (\d+); template scripts: (\d+); assertions: (\d+)", text)
+        self.assertEqual([int(n) for n in other.groups()], [total["git"], total["scripts"], total["assertions"]])
+        budget = re.search(r"expected API budget: (\d+) authenticated calls .*; S0 needs (\d+)", text)
+        self.assertEqual([int(n) for n in budget.groups()], [total["budget"], plan.api_budget()])
 
 
 if __name__ == "__main__":

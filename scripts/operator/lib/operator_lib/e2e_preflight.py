@@ -52,9 +52,19 @@ def scope_findings(role, scopes):
     return sorted(need - have), sorted(have - need)
 
 
+def not_classic(role, scopes):
+    """True when `role` must hold a classic token (the table's `TOKEN_TYPE`) and its token sent no scope header, so it is not classic.
+
+    TE-A and TE-M are classic because a fine-grained token cannot act on a repository where the account is only a collaborator; only the
+    owner may hold either type, and its unknown set is not judged.
+    """
+    return scopes == "unknown" and table.TOKEN_TYPE[role] == "classic"
+
+
 def scopes_match(role, scopes):
-    """True when a classic token holds exactly the scopes that the policy table needs of `role` (an unknown set is not judged)."""
-    return not any(scope_findings(role, scopes))
+    """True when a classic token holds exactly the scopes that the policy table needs of `role`, and a role that must be classic has a classic
+    token (an unknown set of a role that may hold a fine-grained token is not judged)."""
+    return not (any(scope_findings(role, scopes)) or not_classic(role, scopes))
 
 
 def _count(core, key):
@@ -88,10 +98,12 @@ def _run(client, typed, production, retyped_owner, record, result):
     guards.g4_owner(result.users["owner"], typed["owner"], retyped_owner)
     record("S0.4", True, {"owner_type": "User"})
     findings = {role: scope_findings(role, result.scopes[role]) for role in table.ROLES}
-    record("S0.5", not any(missing or extra for missing, extra in findings.values()), {
+    fine_grained = [role for role in table.ROLES if not_classic(role, result.scopes[role])]
+    record("S0.5", not (fine_grained or any(missing or extra for missing, extra in findings.values())), {
         "scopes": {role: ("unknown" if s == "unknown" else s) for role, s in result.scopes.items()},
         "missing": {role: missing for role, (missing, _) in findings.items() if missing},
         "extra": {role: extra for role, (_, extra) in findings.items() if extra},
+        "not_classic": fine_grained,
     })
     rate = client.request("owner", "GET", "/rate_limit").body
     core = (rate.get("resources") or {}).get("core") if isinstance(rate, dict) else None
