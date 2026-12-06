@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pr_contract.errors import ApiError, NotFound
 
 from . import e2e_phases as phases
+from . import e2e_plan as plan
 from . import e2e_policy as pol
 from . import e2e_preflight as preflight
 from . import e2e_report as report_lib
@@ -245,8 +246,10 @@ class Engine(PullPhases):
             by_role[call.role] = by_role.get(call.role, 0) + 1
             cls = pol.status_class(call.status)
             by_outcome[cls] = by_outcome.get(cls, 0) + 1
+        counted = {role: sum(1 for call in self.client.calls if call.role == role and call.template != "/rate_limit") for role in table.ROLES}
+        vs_needed = {role: {"calls": counted[role], "needed": plan.needed(role, "core", self.cfg.non_text)} for role in table.ROLES}   # T-55 reads these
         facts = dict(self.cfg.tool)
-        facts.update({"calls_by_role": by_role, "calls_by_outcome": by_outcome, "template_tags": self.state.get("tags", []),
+        facts.update({"calls_by_role": by_role, "calls_by_outcome": by_outcome, "calls_vs_needed": vs_needed, "template_tags": self.state.get("tags", []),
                       "rate_limit_start": self.pre.remaining if self.pre else None, "rate_limit_end": min((v[0] for v in self.client.rate.values()), default=None)})
         return {key: facts.get(key) for key in report_lib.TOOL_KEYS}
 

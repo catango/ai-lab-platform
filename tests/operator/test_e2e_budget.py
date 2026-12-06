@@ -303,5 +303,32 @@ class CleanupReserve(unittest.TestCase):
         self.assertEqual(8 + 5, phases.role_calls("S1", "owner", non_text=5))
 
 
+class ReportCounts(unittest.TestCase):
+    """Design 17.8: the report holds each role's calls against `needed` as counts in `tool` (T-55 compares them on the first real run)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run.run_engine()
+
+    def test_the_counts_are_the_calls_that_count_against_the_limit_and_the_needed_of_the_plan(self):
+        found = self.result.report["tool"]["calls_vs_needed"]
+        for role in table.ROLES:
+            with self.subTest(role=role):
+                counted = sum(1 for c in self.result.client.calls if c.role == role and c.template != "/rate_limit")
+                self.assertEqual({"calls": counted, "needed": plan.needed(role, "core", self.result.engine.cfg.non_text)}, found[role])
+
+    def test_a_run_without_trouble_stays_within_needed_for_every_role(self):
+        for role, row in self.result.report["tool"]["calls_vs_needed"].items():
+            self.assertLessEqual(row["calls"], row["needed"], role)
+
+    def test_the_schema_keeps_its_name_and_accepts_the_counts_only_as_numbers(self):
+        self.assertEqual("e2e-report/1", self.result.report["schema"])
+        e2e_report = __import__("operator_lib.e2e_report", fromlist=["validate"])
+        e2e_report.validate(self.result.report)
+        broken = {**self.result.report, "tool": {k: v for k, v in self.result.report["tool"].items() if k != "calls_vs_needed"}}
+        with self.assertRaises(e2e_report.ReportError):
+            e2e_report.validate(broken)
+
+
 if __name__ == "__main__":
     unittest.main()

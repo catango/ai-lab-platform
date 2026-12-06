@@ -110,6 +110,7 @@ def fake_report(ids=None, overrides=None, free_text=True):
         rec.note(phase.id, "text", leaky)
     tool = {"platform_tag": "v1.2.3", "platform_commit": "a" * 40, "template_commit": "b" * 40, "python": "3.13.5", "git": "2.47.3", "os": "debian",
             "arch": "x86_64", "template_tags": ["v0.0.1", "v0.0.2"], "calls_by_role": {"owner": 70}, "calls_by_outcome": {"2xx": 100},
+            "calls_vs_needed": {"owner": {"calls": 44, "needed": 51}, "approver": {"calls": 31, "needed": 49}, "machine": {"calls": 42, "needed": 51}},
             "rate_limit_start": 4000, "rate_limit_end": 3800}
     actors = {role: {"pseudonym": role, "token_type": "classic", "scopes": ["public_repo"]} for role in ("owner", "approver", "machine")}
     report = rec.build(mode="apply", exit_code=0, tool=tool, actors=actors)
