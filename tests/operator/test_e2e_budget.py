@@ -71,6 +71,29 @@ class Resend(unittest.TestCase):
             client.request("owner", "GET", "/user")
             self.assertEqual([502, 200], [call.status for call in client.calls])
 
+    def test_a_failed_attempt_is_a_call_too_recorded_with_status_0(self):
+        """GitHub may have counted a request that never came back, so the report's counts must not be lower than the account's use."""
+        with h.World() as w:
+            client, _, _ = flaky_client(w, ["transport"])
+            client.request("owner", "GET", "/user")
+            self.assertEqual([("owner", 0), ("owner", 200)], [(c.role, c.status) for c in client.calls])
+        with h.World() as w:
+            client, _, _ = flaky_client(w, ["transport", "transport"])
+            with self.assertRaises(ApiError):
+                client.request("owner", "GET", "/user")
+            self.assertEqual([0, 0], [c.status for c in client.calls])
+        with h.World() as w:     # a write is not resent, but its attempt is recorded
+            client, _, _ = flaky_client(w, ["transport"])
+            with self.assertRaises(ApiError):
+                client.request("owner", "PUT", TOPICS, {"names": [pol.TOPIC]})
+            self.assertEqual([0], [c.status for c in client.calls])
+        self.assertEqual("0xx", pol.status_class(0))
+
+    def test_a_redirect_or_a_bad_body_is_not_a_transport_error_and_is_not_resent(self):
+        self.assertTrue(pol._transport(ApiError("network error (URLError)")))
+        self.assertFalse(pol._transport(ApiError("unexpected redirect (HTTP 302)")))
+        self.assertFalse(pol._transport(ApiError("malformed response")))
+
     def test_the_resend_is_one_only(self):
         with h.World() as w:
             client, opener, sleeps = flaky_client(w, [502, 503])
@@ -287,6 +310,15 @@ class CleanupReserve(unittest.TestCase):
                     self.assertEqual(start - made, engine.remaining(role))
                 self.assertEqual(engine.client.rate[role][0], engine.remaining(role))
 
+    def test_an_attempt_without_an_answer_is_not_subtracted_from_the_remaining_of_s0_6(self):
+        engine = run.run_engine().engine
+        with mock.patch.object(engine.client, "rate", {}):
+            before = engine.remaining("approver")
+            engine.client.calls.append(pol.CallRecord("approver", "GET", "/user", 0))
+            self.assertEqual(before, engine.remaining("approver"))
+            engine.client.calls.append(pol.CallRecord("approver", "GET", "/user", 200))
+            self.assertEqual(before - 1, engine.remaining("approver"))
+
     def test_nothing_is_known_before_s0_6(self):
         with h.World() as w:
             client = w.client()
@@ -334,6 +366,13 @@ class ReportCounts(unittest.TestCase):
             with self.subTest(role=role):
                 counted = sum(1 for c in self.result.client.calls if c.role == role and c.template != "/rate_limit")
                 self.assertEqual({"calls": counted, "needed": plan.needed(role, "core", self.result.engine.cfg.non_text)}, found[role])
+
+    def test_an_attempt_without_an_answer_is_in_the_count(self):
+        engine = run.run_engine().engine
+        before = engine.tool_facts()["calls_vs_needed"]["approver"]["calls"]
+        engine.client.calls.append(pol.CallRecord("approver", "GET", "/user", 0))
+        self.assertEqual(before + 1, engine.tool_facts()["calls_vs_needed"]["approver"]["calls"])
+        self.assertEqual(1, engine.tool_facts()["calls_by_outcome"].get("0xx"))
 
     def test_a_run_without_trouble_stays_within_needed_for_every_role(self):
         for role, row in self.result.report["tool"]["calls_vs_needed"].items():

@@ -107,6 +107,11 @@ def _compile(rule, scope):
     return re.compile(_BRACE.sub(one, re.escape(rule.template).replace(r"\{", "{").replace(r"\}", "}")))
 
 
+def _transport(error):
+    """True for the ApiError of a dropped connection (`HttpClient.exchange` words it `network error (...)`), not for a redirect or a bad body."""
+    return str(error).startswith("network error")
+
+
 def _graphql_limited(reply):
     """GitHub answers a GraphQL call over its limit with 200 and an `errors` body of type RATE_LIMITED (the status does not say it)."""
     errors = reply.body.get("errors") if isinstance(reply.body, dict) else None
@@ -137,7 +142,6 @@ class PolicyClient:
             self._clients[role] = github.make_client(token, read_only=self.read_only, opener=opener)
         self.calls = []
         self.rate = {}        # role -> (remaining, reset) of the primary `core` limit, from the headers of the last response
-        self.rate_by = {}     # (role, resource) -> (remaining, reset), the GraphQL points apart (design 17.1: the headers name the resource)
         self._topics_ok = set()
 
     def __repr__(self):
@@ -199,7 +203,6 @@ class PolicyClient:
         if remaining is not None and remaining.isdigit():
             seen = (int(remaining), reply.headers.get("x-ratelimit-reset", ""))
             resource = reply.headers.get("x-ratelimit-resource", "core")
-            self.rate_by[(role, resource)] = seen
             if resource != "graphql":   # a GraphQL answer carries the points left, which is not the `core` budget of the role
                 self.rate[role] = seen
         if reply.status == 429 or (reply.status == 403 and (remaining == "0" or "retry-after" in reply.headers)):
@@ -210,23 +213,30 @@ class PolicyClient:
 
     def _send(self, role, method, template, path, body):
         """One exchange, and the one resend of RL-3: only a GET (never a write, never GraphQL), once, after RESEND_DELAY seconds, after a transport
-        error or an answer of RESEND_STATUS. A 403 with no budget and a 429 are not in the list: they come back and stop the run. Every answer
-        that came back is a call of the account and is recorded, the first one too."""
+        error or an answer of RESEND_STATUS. A 403 with no budget and a 429 are not in the list: they come back and stop the run. Every attempt is
+        a call of the account and is recorded, the first one too: an answer with its status, a transport error with status 0 (GitHub may have
+        counted a request that never came back; `Engine.remaining` leaves status 0 out of what it subtracts)."""
         resend = method == "GET" and template != "/graphql"
+        try:
+            reply = self._once(role, method, template, path, body)
+        except ApiError as error:
+            if not (resend and _transport(error)):
+                raise
+            self.sleep(RESEND_DELAY)
+            return self._once(role, method, template, path, body)
+        if resend and reply.status in RESEND_STATUS:
+            self.sleep(RESEND_DELAY)
+            reply = self._once(role, method, template, path, body)
+        return reply
+
+    def _once(self, role, method, template, path, body):
         try:
             reply = self._clients[role].exchange(method, path, body)
         except ApiError as error:
-            if not (resend and str(error).startswith("network error")):
-                raise
-            self.sleep(RESEND_DELAY)
-            reply = self._clients[role].exchange(method, path, body)
-            self.calls.append(CallRecord(role, method, template, reply.status))
-            return reply
+            if _transport(error):
+                self.calls.append(CallRecord(role, method, template, 0))
+            raise
         self.calls.append(CallRecord(role, method, template, reply.status))
-        if resend and reply.status in RESEND_STATUS:
-            self.sleep(RESEND_DELAY)
-            reply = self._clients[role].exchange(method, path, body)
-            self.calls.append(CallRecord(role, method, template, reply.status))
         return reply
 
     def _check_graphql(self, body):

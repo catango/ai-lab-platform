@@ -275,7 +275,7 @@ failed phase is skipped. S11 always runs.
 | `refused: the value is not a plausible token` or `no token was entered` | An empty or mistyped paste | Run again |
 | `refused: a token belongs to a production account`, `a token's user is not the typed login`, `two roles resolve to one user`, or `the owner login was not retyped as typed`, from `--preflight`; in `--apply` the failed assertion S0.2, S0.3, or S0.4 | A token created in the wrong account, a login typed wrongly, or a wrong retype | Only reads were made. Revoke the token, create it again in the right account, run the dry run again. A production account: revoke at once |
 | S0.5 fails | A classic token with fewer scopes than section 2, or with a scope beyond it, or a fine-grained `TE-A` or `TE-M` (the facts name the missing and the extra scopes per role, and in `not_classic` the roles whose token is not classic) | Revoke the token and create it again as a classic token with exactly the table's scopes (the link of the dry run, section 3.1) |
-| S0.6 fails | A role has fewer calls than its `needed` (the facts: one line per role and resource with `role`, `limit`, `remaining`, `needed`, `reset` as a Unix time). The refusal names which: `limit below the budget: waiting does not help` (the account's own limit is below `needed`: do not run, check the account in the browser), `wait for the reset: until <reset>` (the latest `reset` of the roles named), or `no judgement possible` (a value is missing, not a number, or zero: `limit: 0` means the reply carried no limit) | Section 6.4 |
+| S0.6 fails | A role has fewer calls than its `needed` (the facts: one line per role and resource with `role`, `limit`, `remaining`, `needed`, `reset` as a Unix time). The refusal names which: `limit below the budget: waiting does not help` (the account's own limit is below `needed`: do not run, check the account in the browser), `wait for the reset: until <reset>` (the latest `reset` of the roles named; a `remaining` of 0 is this case too), or `no judgement possible` (a `limit` or a `remaining` is missing or not a number, or the `limit` is 0, which means the reply carried no limit) | Section 6.4 |
 | A phase fails with `not ready within <n> polls`, `RateLimited`, or `cleanup reserve` | A check or an invitation did not appear within the cap of its poll site, GitHub refused for a limit, or an account has fewer calls left than S11 and the next phase need. The remaining phases are skipped and S11 ran | Check `cleanup: verified yes`, then section 6.4 |
 | S0.7 fails, `an e2e- repository exists` or `an invitation is pending` | An earlier run did not clean up | Section 6.1, then run again |
 | S0.8 fails | The production ids in the repository's files differ from GitHub's | Stop and tell Claude Code; do not edit the files |
@@ -398,10 +398,10 @@ user would apply (design D9-7).
 
 The window is the one that `reset` names (a Unix time); the budget is per account (section 3.3, "The window").
 
-- **Short on `remaining`:** S0.6 says `wait for the reset`. Wait until the printed `reset` (the latest, if several roles are short), then run the
+- **Short on `remaining`** (a `remaining` of 0 too): S0.6 says `wait for the reset`. Wait until the printed `reset` (the latest, if several roles are short), then run the
   preflight again or go straight to `--apply`. Do not try `--apply` in a loop.
 - **A `limit` below `needed`:** S0.6 says `limit below the budget: waiting does not help`. The limit is the account's, so do not run again; check the
-  account in the browser (`limit: 0` or `no judgement possible` means the reply carried no limit).
+  account in the browser (`no judgement possible`, or a `limit` of 0, means the reply carried no usable limit).
 - **One run per window**, and `--facts <run-id>`, `--cleanup`, and the recovery of a failed run draw from the same window: the owner's reserve covers
   one janitor listing and two leftover repositories, no more.
 - **A run that stops on a limit** (a phase fails with `RateLimited` or `cleanup reserve`, the remaining phases are skipped) has run S11. Check

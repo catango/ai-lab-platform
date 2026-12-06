@@ -92,8 +92,8 @@ def rate_limits(client, non_text):
         reset = str(reset) if isinstance(reset, (int, str)) and not isinstance(reset, bool) else ""
         label = row.label
         facts[label] = {"role": row.role, "resource": row.resource, "limit": limit, "remaining": remaining, "needed": row.needed, "reset": reset}
-        if not limit or not remaining:     # missing, not an integer, or zero: no judgement is possible, and it is not "no limit"
-            unreadable.append(label)
+        if not limit or remaining is None:     # a limit missing, not an integer, or zero, or a remaining missing or not an integer: no judgement is possible
+            unreadable.append(label)           # (a remaining of zero under a usable limit is a role that is short, below)
         elif limit < row.needed:
             below.append(label)
         elif remaining < row.needed:

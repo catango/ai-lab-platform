@@ -279,8 +279,7 @@ class RatePerRole(unittest.TestCase):
         good = {"limit": 5000, "remaining": 5000, "reset": 1700000000}
         cases = {"limit missing": {k: v for k, v in good.items() if k != "limit"}, "remaining missing": {k: v for k, v in good.items() if k != "remaining"},
                  "limit text": {**good, "limit": "5000"}, "limit null": {**good, "limit": None}, "limit bool": {**good, "limit": True},
-                 "limit float": {**good, "limit": 5000.0}, "remaining text": {**good, "remaining": "5000"}, "limit zero": {**good, "limit": 0},
-                 "remaining zero": {**good, "remaining": 0}}
+                 "limit float": {**good, "limit": 5000.0}, "remaining text": {**good, "remaining": "5000"}, "limit zero": {**good, "limit": 0}}
         for name, block in cases.items():
             for role in ("owner", "approver", "machine"):
                 with self.subTest(case=name, role=role), h.World() as w:
@@ -293,6 +292,18 @@ class RatePerRole(unittest.TestCase):
         with h.World() as w:                       # no `core` block at all, and no resources at all
             w.fake.rate_override[w.typed["owner"]] = {}
             self.assertIn("no judgement possible", self.refused(w)[0])
+
+    def test_a_remaining_of_zero_under_a_usable_limit_is_short_and_carries_the_reset(self):
+        """A used-up account is a role that is short: wait for its reset (a narrowing of design 17.6 item 7, which listed zero as unreadable)."""
+        block = {"limit": 5000, "remaining": 0, "reset": 1700000777}
+        for role, label in (("owner", "owner"), ("approver", "approver"), ("machine", "machine core")):
+            with self.subTest(role=role), h.World() as w:
+                w.fake.rate_override[w.typed[role]] = {"core": block, "graphql": {"limit": 5000, "remaining": 5000, "reset": 1700000000}}
+                message, facts = self.refused(w)
+                self.assertIn(f"wait for the reset: until 1700000777 ({label})", message)
+                self.assertNotIn("no judgement possible", message)
+                self.assertNotIn("waiting does not help", message)
+                self.assertEqual(0, facts[label]["remaining"])
 
     def test_a_limit_above_5000_passes(self):
         with h.World() as w:

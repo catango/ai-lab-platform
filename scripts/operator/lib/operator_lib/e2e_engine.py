@@ -154,8 +154,8 @@ class Engine(PullPhases):
         start = next((row["remaining"] for row in (self.pre.rate.values() if self.pre else ()) if row["role"] == role and row["resource"] == "core"), None)
         if start is None:
             return None
-        made = sum(1 for call in self.client.calls[self.mark:] if call.role == role and call.template != "/rate_limit")
-        return start - made
+        made = sum(1 for call in self.client.calls[self.mark:] if call.role == role and call.template != "/rate_limit" and call.status)
+        return start - made   # an attempt without an answer (status 0) is not subtracted: it is in the report's counts, not in this estimate
 
     def keep_cleanup_reserve(self, phase):
         """RL-5, before each phase but S11: for every role, the calls left must cover that role's calls of S11 plus its planned calls in this phase.
