@@ -154,7 +154,10 @@ class Fake(GitRoutes, PullRoutes):
         return (200, {"login": g["login"], "id": a["id"], "type": a["type"]}) if a else (404, {"message": "Not Found"})
 
     def r_rate_limit(self, login, g, body, q):
-        return 200, {"resources": {"core": {"limit": 5000, "remaining": self.b.get("remaining", 4000), "reset": 1700000000}}}
+        core = {"limit": self.b.get("limit", 5000), "remaining": self.b.get("remaining", 4000), "reset": 1700000000}
+        if self.b.get("no_limit"):
+            del core["limit"]
+        return 200, {"resources": {"core": core}}
 
     def r_user_repos(self, login, g, body, q):
         mine = [r for r in self.repos.values() if r["owner"] == login or login in r["collaborators"]]

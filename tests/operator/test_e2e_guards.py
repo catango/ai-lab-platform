@@ -4,6 +4,7 @@ import unittest
 
 import e2e_helpers as h
 from operator_lib import e2e_guards as guards
+from operator_lib import e2e_phases as phases
 from operator_lib import e2e_preflight as pre
 
 
@@ -39,21 +40,94 @@ class Happy(unittest.TestCase):
             for secret in (*w.typed.values(), *map(str, w.ids.values()), *h.TOKENS.values(), w.prod.approver_login, str(w.prod.approver_id)):
                 self.assertNotIn(secret, text)
 
-    def test_scopes_that_do_not_cover_the_table_fail_s0_5(self):
+    def test_a_token_set_that_is_exactly_the_table_passes_s0_5(self):
+        classic = {"owner": ["delete_repo", "public_repo", "workflow"], "approver": ["public_repo"], "machine": ["public_repo", "workflow"]}
+        for scopes in (classic, {**classic, "owner": None}):
+            with self.subTest(owner=scopes["owner"]), h.World(scopes=scopes) as w:
+                _, record = run_preflight(w)
+                self.assertTrue(record.results["S0.5"][0])
+                self.assertEqual((record.results["S0.5"][1]["missing"], record.results["S0.5"][1]["extra"]), ({}, {}))
+
+    def test_scopes_that_do_not_cover_the_table_fail_s0_5_and_the_facts_name_them(self):
         with h.World(scopes={"owner": None, "approver": ["read:user"], "machine": ["public_repo", "workflow"]}) as w:
             _, record = run_preflight(w)
-            self.assertFalse(record.results["S0.5"][0])
+            ok, facts = record.results["S0.5"]
+            self.assertFalse(ok)
+            self.assertEqual((facts["missing"], facts["extra"]), ({"approver": ["public_repo"]}, {"approver": ["read:user"]}))
 
-    def test_the_repo_scope_covers_public_repo(self):
-        self.assertTrue(pre.scopes_cover("approver", ["repo"]))
-        self.assertFalse(pre.scopes_cover("machine", ["public_repo"]))
-        self.assertTrue(pre.scopes_cover("owner", "unknown"))
+    def test_a_scope_beyond_the_table_fails_s0_5_for_each_role(self):
+        base = {"owner": ["delete_repo", "public_repo", "workflow"], "approver": ["public_repo"], "machine": ["public_repo", "workflow"]}
+        for role in base:
+            with self.subTest(role=role), h.World(scopes={**base, role: base[role] + ["admin:org"]}) as w:
+                _, record = run_preflight(w)
+                ok, facts = record.results["S0.5"]
+                self.assertFalse(ok)
+                self.assertEqual((facts["missing"], facts["extra"]), ({}, {role: ["admin:org"]}))
 
-    def test_a_low_rate_limit_fails_s0_6(self):
+    def test_repo_in_place_of_public_repo_fails_s0_5_for_approver_and_machine(self):
+        for role, scopes in (("approver", ["repo"]), ("machine", ["repo", "workflow"])):
+            with self.subTest(role=role), h.World(scopes={"owner": None, "approver": ["public_repo"], "machine": ["public_repo", "workflow"], role: scopes}) as w:
+                _, record = run_preflight(w)
+                ok, facts = record.results["S0.5"]
+                self.assertFalse(ok)
+                self.assertEqual((facts["missing"], facts["extra"]), ({role: ["public_repo"]}, {role: ["repo"]}))
+
+    def test_a_fine_grained_owner_is_not_judged(self):
+        self.assertEqual(pre.scope_findings("owner", "unknown"), ([], []))
+        self.assertTrue(pre.scopes_match("owner", "unknown"))
+        self.assertFalse(pre.not_classic("owner", "unknown"))
+        with h.World() as w:   # the default world: owner fine-grained, approver and machine classic and exactly the table
+            _, record = run_preflight(w)
+            self.assertEqual(record.results["S0.5"][1]["not_classic"], [])
+            self.assertTrue(record.results["S0.5"][0])
+
+    def test_a_fine_grained_approver_or_machine_fails_s0_5_and_the_fact_names_the_role(self):
+        base = {"owner": None, "approver": ["public_repo"], "machine": ["public_repo", "workflow"]}
+        for roles in (["approver"], ["machine"], ["approver", "machine"]):
+            with self.subTest(roles=roles), h.World(scopes={**base, **{role: None for role in roles}}) as w:
+                _, record = run_preflight(w)
+                ok, facts = record.results["S0.5"]
+                self.assertFalse(ok)
+                self.assertEqual(facts["not_classic"], roles)
+                self.assertEqual((facts["missing"], facts["extra"]), ({}, {}))
+                for role in roles:
+                    self.assertEqual(facts["scopes"][role], "unknown")
+        self.assertEqual((pre.scope_findings("approver", "unknown"), pre.not_classic("approver", "unknown"), pre.scopes_match("machine", "unknown")),
+                         (([], []), True, False))
+
+    def test_the_findings_of_the_policy_table(self):
+        self.assertEqual(pre.scope_findings("approver", ["public_repo"]), ([], []))
+        self.assertEqual(pre.scope_findings("machine", ["public_repo"]), (["workflow"], []))
+        self.assertEqual(pre.scope_findings("approver", ["repo", "gist"]), (["public_repo"], ["gist", "repo"]))
+
+    def test_mutation_check_the_old_cover_rule_let_an_extra_scope_pass(self):
+        """The rule before this change (present scopes cover the needed ones, `repo` implies `public_repo`) accepts what S0.5 now refuses:
+        the extra-scope tests above can fail, and fail only because of the new rule."""
+        def old_scopes_cover(role, scopes):
+            if scopes == "unknown":
+                return True
+            have = set(scopes)
+            for scope in list(have):
+                have |= {"repo": {"public_repo"}}.get(scope, set())
+            return set(phases.permission_union(role)[0]) <= have
+        for role, scopes in (("approver", ["public_repo", "admin:org"]), ("approver", ["repo"]), ("machine", ["repo", "workflow", "delete_repo"])):
+            self.assertTrue(old_scopes_cover(role, scopes), (role, scopes))
+            self.assertFalse(pre.scopes_match(role, scopes), (role, scopes))
+
+    def test_a_low_rate_limit_fails_s0_6_and_the_facts_carry_the_limit(self):
         with h.World() as w:
             w.fake.b["remaining"] = 10
             _, record = run_preflight(w)
-            self.assertFalse(record.results["S0.6"][0])
+            ok, facts = record.results["S0.6"]
+            self.assertFalse(ok)
+            self.assertEqual((facts["remaining"], facts["limit"]), (10, 5000))
+
+    def test_the_limit_is_zero_when_absent_or_not_an_integer(self):
+        for value in ("absent", None, "5000", True, 50.0):
+            with self.subTest(limit=value), h.World() as w:
+                w.fake.b["no_limit" if value == "absent" else "limit"] = True if value == "absent" else value
+                _, record = run_preflight(w)
+                self.assertEqual(record.results["S0.6"][1]["limit"], 0)
 
     def test_public_ids_that_differ_from_the_preset_fail_s0_8(self):
         with h.World() as w:

@@ -116,7 +116,7 @@ PHASES = (
         Check("S0.2", "no token's user has a production id (G-2)"),
         Check("S0.3", "each token's user is the typed login and the three roles are three different users (G-3)"),
         Check("S0.4", "the owner is a user account, not an organisation (G-4)"),
-        Check("S0.5", "the scopes of each classic token cover the policy table (a fine-grained token's scopes are unknown)"),
+        Check("S0.5", "the scopes of each classic token are exactly the policy table's, none missing and none beyond (a fine-grained token's scopes are unknown)"),
         Check("S0.6", "the remaining API budget covers the plan with a margin of 50 percent"),
         Check("S0.7", "no e2e- repository and no pending invitation exists (G-8)"),
         Check("S0.8", "the public ids of the production accounts equal the ids of the preset and the config (G-9)"),
